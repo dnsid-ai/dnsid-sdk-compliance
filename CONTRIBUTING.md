@@ -234,4 +234,4 @@ gh api "repos/$test_repo/commits/$(git rev-parse HEAD)" --jq '.commit.verificati
 
 ## Reporting security issues
 
-See [SECURITY.md](SECURITY.md) — do not file public issues for vulnerabilities.
+See [SECURITY.md](https://github.com/dnsid-ai/dnsid-sdk-compliance/security/policy) — do not file public issues for vulnerabilities.
