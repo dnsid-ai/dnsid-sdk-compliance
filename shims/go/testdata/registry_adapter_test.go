@@ -75,7 +75,7 @@ type complianceRegistryAdapter struct {
 	step                                                   complianceRegistryStep
 	requests, nativeErrors, submissionKeys                 []string
 	posts, savedEntries                                    [][]byte
-	preparations, submissions, historyLoads                int
+	preparations, submissions                              int
 	issuance                                               *ManagedIssuanceState
 	rotation                                               *ManagedKeyRotationState
 	provider, entity                                       *complianceRegistryProvider
@@ -306,11 +306,9 @@ func (s complianceRegistrySource) ReadEvent(_ context.Context, ref dnsidlog.LogR
 	return ProvenEntry{}, fmt.Errorf("fixture entry %d unavailable", index)
 }
 func (s complianceRegistrySource) RebuildHistory(context.Context, Reference, string) ([]ProvenEntry, error) {
-	s.adapter.historyLoads++
 	return s.entries(), nil
 }
 func (s complianceRegistrySource) RebuildCompleteHistory(context.Context, Reference, string) (CompleteHistoryResult, error) {
-	s.adapter.historyLoads++
 	raw := s.adapter.evidence()
 	return CompleteHistoryResult{Entries: s.entries(), Checkpoint: []byte(raw.Checkpoint), CompleteThrough: uint64(len(raw.Entries)), CompletenessMode: "full-scan"}, nil
 }
@@ -336,17 +334,15 @@ func (a *complianceRegistryAdapter) confirmation(ctx context.Context) map[string
 		entry = a.f.ES256Original
 	}
 	confirmation := &ManagedSubmissionConfirmation{Client: a.reader(lr), Timeout: 100 * time.Millisecond, PollInterval: time.Hour}
-	confirmed, repeated := false, 0
+	confirmed := false
+	confirmations := []bool{}
 	for i := 0; i < a.script.Repeats; i++ {
-		before := a.historyLoads
 		result, err := confirmation.WaitForPreparedEvent(ctx, a.f.Domain, complianceRegistryDecode(entry))
 		a.note(err)
 		confirmed = result != nil && result.State == dnsid.SubmissionStateAccepted
-		if i > 0 {
-			repeated += a.historyLoads - before
-		}
+		confirmations = append(confirmations, confirmed)
 	}
-	return map[string]any{"ok": true, "confirmed": confirmed, "lastError": a.lastError, "repeatedHistoryLoads": repeated}
+	return map[string]any{"ok": true, "confirmed": confirmed, "confirmations": confirmations, "lastError": a.lastError}
 }
 func (a *complianceRegistryAdapter) CreateManagedIssuance(_ context.Context, state *ManagedIssuanceState) (*ManagedIssuanceState, error) {
 	if a.issuance != nil {

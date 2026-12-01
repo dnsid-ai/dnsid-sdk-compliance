@@ -111,7 +111,7 @@ class _PythonRegistry:
         self.client_type, self.httpx = client_type, httpx
         self.native_errors = (DNSidError, C2spTlogError)
         self.requests, self.bodies, self.saved_entries, self.submission_keys = [], [], [], []
-        self.preparations = self.submissions = self.history_loads = 0
+        self.preparations = self.submissions = 0
         self.last_error = "none"
         self.native_messages = []
         self.saved = None
@@ -249,7 +249,6 @@ class _PythonRegistry:
                 return (evidence or adapter._evidence())["checkpoint"].encode()
 
             def load_stream(self, _reference, _domain):
-                adapter.history_loads += 1
                 raw = evidence or adapter._evidence()
                 return StreamEvidence(checkpoint=parse_checkpoint(raw["checkpoint"]), complete=True,
                     entries=[IndexedEntry(index=item["index"], data=_decode(item["entry"])) for item in raw["entries"]])
@@ -266,16 +265,16 @@ class _PythonRegistry:
         if self.case["evidence"] == "wrong_stream":
             lr = lr.split("#")[0] + "#IiIiIiIiIiIiIiIiIiIiIg"
         reader = self._reader(lr)
-        confirmed, repeated = False, 0
-        for i in range(self.case.get("repeats", 1)):
-            before = self.history_loads
+        confirmations = []
+        for _ in range(self.case.get("repeats", 1)):
+            confirmed = False
             try:
                 confirmed = reader.confirm_submission(self.fixtures["domain"], _decode(entry)) is not None
             except self.native_errors:
                 self.last_error = "native"
-            if i:
-                repeated += self.history_loads - before
-        return {"ok": True, "confirmed": confirmed, "lastError": self.last_error, "repeatedHistoryLoads": repeated}
+            confirmations.append(confirmed)
+        return {"ok": True, "confirmed": confirmations[-1] if confirmations else False,
+                "confirmations": confirmations, "lastError": self.last_error}
 
     def create_managed_issuance(self, initial):
         if self.saved is not None:

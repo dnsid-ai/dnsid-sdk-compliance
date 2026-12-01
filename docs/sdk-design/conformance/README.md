@@ -26,7 +26,7 @@ API selectors do not select DNSid record versions or verification trust.
 | Injected wrappers | Required confirmation and target checks apply before preparation, persistence or key generation. |
 | Recovery binding | Changing URL, API or original stream on resume causes no management request. Removing required confirmation also fails before requests. |
 | Journal recovery | Acknowledged `v2` submissions are observed without reposting. Lost responses and `wrong_state` remain recoverable through exact-byte proof. Any pre-acknowledgment retry preserves saved bytes. |
-| Proof confirmation | Valid original occurrences remain provable after later heads or management outages. A different stream, invalid checkpoint, or valid ES256 signature-only copy cannot prove acceptance of the saved complete bytes. Repeated successful confirmation reuses authenticated history. |
+| Proof confirmation | Valid original occurrences remain provable after later heads or management outages. A different stream, invalid checkpoint, or valid ES256 signature-only copy cannot prove acceptance of the saved complete bytes. Repeated confirmation calls verify the same saved occurrence without prescribing cross-call caching. |
 | Rotation | Signing remains paused until inclusion, current publication and durable activation converge, in either publication/append order. |
 | Existing `v1` behavior | Resume reuses the original idempotency key and complete bytes rather than preparing again. |
 
@@ -41,7 +41,8 @@ inputs separately; they MUST NOT receive or inspect the expected result.
   content, or a lost-response transport error. `bodyFixture` names `creation`
   or `detail` from the shared publication fixture.
 - `confirmation`: give the native proof verifier signed checkpoint/entry
-  evidence and the exact saved entry. `repeats` uses the same reader.
+  evidence and the exact saved entry. `repeats` makes independent calls using
+  the same reader and records each result; it does not impose a cache lifetime.
 - `workflow`: execute `begin`, then the listed `resume` stages for issuance
   or rotation. Each stage reopens clients and readers while retaining isolated
   recovery records and provider-held keys. Stage fields change transport inputs,
@@ -78,9 +79,12 @@ readiness unavailable, so those cases do not establish complete ACTIVE setup.
 Restart stages model reopened dependencies and copied recovery state. They do
 not establish filesystem durability, process locking, concurrent admission,
 power-loss recovery, organization-context persistence, public DNS/TLS, or real
-server interoperability. The history-reuse case counts raw history-source
-acquisitions; it is not a network or load benchmark. Native tests must also
-check scanner byte/deadline limits and cancellation.
+server interoperability. This suite does not measure full-log downloads.
+Native scan-backed polling tests must check that unchanged checkpoints do not
+cause repeated entry-bundle downloads within one confirmation operation, with
+bounded bytes, deadlines and cancellation. Source method-call counts are not
+network-download counts. Cross-call caching for arbitrary custom sources is
+not required.
 
 Run the shared suite against the selected checkouts after rebuilding changed SDK
 artifacts:

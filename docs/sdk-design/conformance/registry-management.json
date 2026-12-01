@@ -583,8 +583,8 @@
       }
     },
     {
-      "id": "registry-confirmation-reuses-unchanged-history",
-      "description": "confirmation reuses unchanged history",
+      "id": "registry-confirmation-repeat-calls",
+      "description": "Independent confirmation calls verify the same saved occurrence without prescribing cross-call caching",
       "specRef": "SDK design 05: Management Contract Selection; Managed Lifecycle Operation Contract",
       "kind": "confirmation",
       "evidence": "included",
@@ -592,7 +592,8 @@
       "expected": {
         "ok": true,
         "confirmed": true,
-        "repeatedHistoryLoads": 0
+        "confirmations": [true, true],
+        "lastError": "none"
       }
     },
     {

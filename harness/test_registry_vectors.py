@@ -31,6 +31,11 @@ class RegistryVectorTests(unittest.TestCase):
                     self.assertNotIn(f'"{forbidden}"', raw)
                 self.assertNotIn("registryFixtures", case["display_input"])
                 self.assertIn("spec_ref", case)
+        repeated = next(case for case in suite["cases"] if case["id"] == "registry-confirmation-repeat-calls")
+        self.assertEqual(repeated["expect"], {"ok": True, "confirmed": True, "confirmations": [True, True], "lastError": "none"})
+        for confirmations in ([True, False], [False, True]):
+            actual = {**repeated["expect"], "confirmations": confirmations}
+            self.assertEqual(evaluate_result(repeated, "go", actual)[0], "FAIL")
         self.assertEqual({case["input"]["registryCase"]["kind"] for case in suite["cases"]}, {"client", "workflow", "confirmation"})
         for workflow in ("issuance", "rotation"):
             for suffix in ("wrapped-needs-confirmation", "resume-rejects-changed-url", "resume-rejects-changed-api",

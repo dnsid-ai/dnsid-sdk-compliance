@@ -50,7 +50,7 @@ class RegistryCase {
     this.script = request.registryCase;
     this.f = request.registryFixtures;
     this.requests = []; this.posts = []; this.savedEntries = []; this.nativeErrors = []; this.submissionKeys = [];
-    this.preparations = this.submissions = this.historyLoads = 0;
+    this.preparations = this.submissions = 0;
     this.saved = undefined;
     this.blocked = this.script.workflow !== 'rotation';
     this.step = {};
@@ -150,12 +150,14 @@ class RegistryCase {
     return this.script.workflow === 'rotation' ? this.f.evidence.genesis : this.f.evidence.empty;
   }
   reader(lr = this.f.lr) {
-    const source = { load: async () => {
-      this.historyLoads++;
-      const raw = this.evidence();
-      return { checkpoint: c2sp.parseCheckpoint(raw.checkpoint), complete: true,
-        entries: raw.entries.map(item => ({ index: item.index, bytes: decode(item.entry) })) };
-    }};
+    const source = {
+      loadCheckpoint: async () => c2sp.parseCheckpoint(this.evidence().checkpoint),
+      load: async () => {
+        const raw = this.evidence();
+        return { checkpoint: c2sp.parseCheckpoint(raw.checkpoint), complete: true,
+          entries: raw.entries.map(item => ({ index: item.index, bytes: decode(item.entry) })) };
+      },
+    };
     const raw = this.evidence();
     return new c2sp.C2spTlogReader(lr, { policy: c2sp.parseC2spPolicyFile(raw.policy), streamSource: source,
       entityKey: raw.entityJwk, checkpointMaxAge: 60_000 });
@@ -164,14 +166,14 @@ class RegistryCase {
     const bytes = decode(this.script.evidence === 'same_id_different_bytes' ? this.f.es256Original : this.f.issuance);
     const lr = this.script.evidence === 'wrong_stream' ? `${this.f.lr.split('#')[0]}#IiIiIiIiIiIiIiIiIiIiIg` : this.f.lr;
     const reader = this.reader(lr);
-    let confirmed = false, repeatedHistoryLoads = 0;
+    const confirmations = [];
     for (let i = 0; i < (this.script.repeats ?? 1); i++) {
-      const before = this.historyLoads;
+      let confirmed = false;
       try { confirmed = !!await reader.confirmSubmission(this.f.domain, bytes); }
       catch (error) { this.note(error); }
-      if (i) repeatedHistoryLoads += this.historyLoads - before;
+      confirmations.push(confirmed);
     }
-    return { ok: true, confirmed, lastError: this.lastError, repeatedHistoryLoads };
+    return { ok: true, confirmed: confirmations.at(-1) ?? false, confirmations, lastError: this.lastError };
   }
   persist(state) {
     this.saved = structuredClone(state);
