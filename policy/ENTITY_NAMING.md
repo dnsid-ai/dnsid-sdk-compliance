@@ -24,6 +24,9 @@ Do not ship unresolved company-name placeholders.
 - The TypeScript workspace `prepack` hooks copy the canonical root NOTICE into
   each public package. Generated workspace notices are ignored by Git.
 - SDK and cookbook contribution guides link here rather than copy this rule.
+- Repositories without a local `SECURITY.md` inherit the policy in
+  [`dnsid-ai/.github`](https://github.com/dnsid-ai/.github/blob/main/SECURITY.md).
+  Local security policies are still checked when present.
 
 ## Checking
 
@@ -33,6 +36,7 @@ Python 3.11+ and Git are sufficient:
 python3 ci/test_entity_naming.py
 python3 ci/check_entity_naming.py /path/to/repo [/path/to/another-repo ...]
 make entity-naming  # this repo and the four sibling checkouts
+python3 ci/check_entity_naming.py --security-policy /path/to/org/SECURITY.md
 ```
 
 The checker reads tracked files. Stage new authoritative files before running it
@@ -51,6 +55,11 @@ The cross-SDK CI workflow checks all five repositories on pull requests, pushes
 to main, manual dispatch, and its daily schedule. The reusable SDK workflow also
 checks each SDK PR head directly, outside the protocol regression-only gate.
 Naming errors always fail; they are not known bugs or protocol exceptions.
+
+The cross-SDK workflow also fetches and checks the organization security policy.
+Release-readiness checks use that policy instead of `policy/SECURITY.md`; local
+policies, if present, must match it. A failed fetch fails the check. The standalone
+entity checker needs no network access.
 
 When introducing this rule, merge the SDK and cookbook attribution changes
 before requiring the new central check to pass against their main branches.

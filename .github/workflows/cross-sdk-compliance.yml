@@ -69,6 +69,13 @@ jobs:
 
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
 
+      - name: Check organization security policy
+        run: |
+          curl --fail --silent --show-error --location --max-time 30 \
+            https://raw.githubusercontent.com/dnsid-ai/.github/main/SECURITY.md \
+            --output "$RUNNER_TEMP/SECURITY.md"
+          python3 ci/check_entity_naming.py --security-policy "$RUNNER_TEMP/SECURITY.md"
+
       - name: Check entity naming across all five repositories
         run: |
           make entity-naming \
