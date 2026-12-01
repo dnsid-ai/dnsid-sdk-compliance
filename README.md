@@ -49,9 +49,14 @@ dnsid-sdk-compliance/
 │   │                  #   to test the local checkout, not the published module)
 │   └── ts/shim.mjs    # Node shim that imports the built dnsid-ts dist
 └── docs/
+    ├── log-method-extensions/ # DNSid log-method specifications
     ├── sdk-design/    # SDK design docs, incl. conformance/ JSON vectors
     └── security/      # SDK threat model + data/network inventory
 ```
+
+The [DNSid C2SP TLog Method Specification](docs/log-method-extensions/c2sp-tlog-log-method.md)
+is copied unchanged from `log-method-extensions/c2sp-tlog-log-method.md` in
+`dnsid-ietf-spec` at commit `1cd7119c901012f3dc15e09d2f6e2c847d2831ed`.
 
 `harness/py_adapter.py` imports dnsid-py in-process (installed editable into `.venv`).
 Setup rebuilds Go and reinstalls the selected Python checkout on every run.

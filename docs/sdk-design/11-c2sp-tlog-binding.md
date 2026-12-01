@@ -21,7 +21,9 @@ This document defines the language-agnostic SDK design for the DNSid
 `LogEvent` model.
 
 The authoritative DNSid wire contract is the
-C2SP TLog Method Specification at revision `d5a65d06f76eff4db81e50f8767a600d2ca7fc2a` (`log-method-extensions/c2sp-tlog-log-method.md` in the DNSid specification repository).
+[C2SP TLog Method Specification](../log-method-extensions/c2sp-tlog-log-method.md),
+copied unchanged from `log-method-extensions/c2sp-tlog-log-method.md` in the
+DNSid specification repository at revision `1cd7119c901012f3dc15e09d2f6e2c847d2831ed`.
 This immutable source includes reference syntax, event mappings, and the complete
 bundle schema/signature/freshness rules. The SDK mapping
 below does not replace that method specification. The focused corrected-contract
