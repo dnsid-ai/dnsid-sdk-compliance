@@ -20,6 +20,23 @@ Design: [13](13-known-foundry.md). Server assumptions and gates:
 
 ## Open Questions
 
+### Open-server lifecycle instance protection
+
+Which atomic condition will the open server accept for revoke, retire, cancel,
+and unregister: an immutable registration ID or an expected original stream?
+The current FQDN `id` is reusable and cannot protect a replacement registration.
+A preflight read does not solve this. Until the server implements and tests the
+condition, SDK `v2` lifecycle mutations remain disabled under
+[05](05-transport-and-registry.md#registration-instance-safety). Owner: server API.
+
+### Open-server creation recovery
+
+Will the open server add durable keyed creation replay or an equivalent
+operation handle, including when the response containing an assigned name is
+lost? Until then, an unkeyed creation with no surviving domain remains unresolved;
+SDKs do not retry automatically or reconstruct ownership from a list. This is a
+server recovery gap, not a reason to emulate `v1` replay. Owner: server API.
+
 ### Azure Key Vault first-key provisioning and references
 
 What explicit first-key provisioning operation and immutable reference form

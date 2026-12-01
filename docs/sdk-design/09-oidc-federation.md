@@ -51,6 +51,14 @@ zero, while explicit zero expiry is invalid. OIDC uses the same strict compact
 JSON/NumericDate parsing rules as JOSE, but retains its own issuer, audience,
 header allowlist, and algorithm policy.
 
+Registry management selection (`v1` or `v2`) neither enables this profile nor
+selects an issuer. Persist an explicitly returned `oidcIssuerUrl`, or use an
+independently configured issuer under this profile's approval rules. The reviewed
+open server has no implemented OIDC issuer; absent issuer metadata is not a reason
+to synthesize `/v2` token routes or use the `v1` issuer. A later server issuer
+can use these same helpers without changing DNSid verification or management
+selection, once its discovery/token behavior meets this profile.
+
 Issuer URLs are exact issuer identifiers: scheme plus host and optional path, no
 query, fragment, or trailing slash. For path-based issuers, discovery appends
 `/.well-known/openid-configuration` to the issuer URL. Explicit issuer discovery

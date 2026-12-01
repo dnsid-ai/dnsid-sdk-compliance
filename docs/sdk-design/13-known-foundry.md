@@ -164,6 +164,16 @@ application `trustedEntities` or `VerifyDomain` policy.
 
 ### Server Compatibility and Enablement
 
+Foundry is the Identity Digital product profile, not the portable registration
+facade for every DNSid server. It requires the `v1` management contract. A `v2`
+selection, including on an injected client, returns `UnsupportedRegistry` before
+onboarding, key provisioning, or registration. Do not fall back to ordinary
+creation or infer organization/Live/proof support from shared lifecycle routes.
+An injected client must identify its contract explicitly; wrapping it must not
+bypass this gate. Open-server registration and issuance use
+[05](05-transport-and-registry.md#management-contract-selection) and
+[11](11-c2sp-tlog-binding.md#proof-backed-submission-confirmation).
+
 If the onboarding read in step 1 returns 404 or 405, or a response without `org_id`
 or `ek.status`, `Create` returns `UnsupportedRegistry` before any mutation. A response
 without `governance_domain` or `gi` is an organization that has not started governance
@@ -375,6 +385,7 @@ base64url; timestamps are RFC 3339 UTC.
 |---|---|
 | `schemaVersion`, `phase` | `1`; `creation-pending`, `identity-known`, `proof-pending`, `issuance-accepted`, or `complete`. |
 | `registryUrl`, `organizationId`, `name` | Operation key. |
+| `registryApi` | Resolved management contract, always `v1` for Foundry; validate with the saved URL on resume. |
 | `governanceId`, `logTrust` | Resolved expected bindings, using 12's names. |
 | `keySource`, `currentKeySource` | Non-secret provider reference; current reference after rotation if different. |
 | `initialPublicKey`, `currentPublicKey` | Initial JWK; current JWK after verified rotation if different. |

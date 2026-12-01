@@ -376,7 +376,11 @@ preserving the operations and invariants.
 single-use compare-and-swap reservation for that revision. The optional
 thumbprint makes key-rotation staleness explicit. Deployments may perform this
 operation in their registry coordinator rather than inside a local SDK object,
-but they preserve the same result and precondition.
+but they preserve the same result and precondition. This local direct-write
+contract does not require every management API to acquire a reservation during
+preparation. Managed split-signing may parse a stateless server preparation and
+submit it to a coordinator that atomically enforces the exact predecessor at
+journal admission. It MUST NOT pass that envelope to a raw direct appender.
 
 ### PrepareEvent
 
@@ -479,11 +483,14 @@ governance service and the operational key at the agent. The SDK flow is:
 5. The operational SDK adds `sigs.op` over the identical `signedBytes`, then verifies
    every signature in the completed entry, including its own, before persisting it.
    A failed check keeps the prepared bytes and sends nothing; countersigning retries.
-6. The fully signed canonical entry is submitted with a durable idempotency key.
+6. The fully signed canonical entry is durably persisted, then submitted through
+   the selected management adapter. A `v1` submission uses its durable idempotency
+   key; `v2` journals exact bytes and ignores that header.
 7. The service revalidates both signatures and all context, persists the exact
    entry bytes, and appends them unchanged.
-8. The service returns the assigned log index, final `LogRef`, and any available
-   acceptance or proof status.
+8. The service returns an accepted result, or a journal acknowledgment such as
+   `v2` HTTP 202 `submitting`. The latter requires observation until inclusion is
+   verified; it has no assigned index or final `LogRef` yet.
 
 The initial challenge or registration signature is not a substitute for
 `sigs.op`; it generally covers different bytes. The service MUST NOT reuse the
@@ -500,29 +507,34 @@ the registry only to prepare authoritative stream metadata, publish the managed
    previous key.
 2. The agent requests preparation with the previous-key thumbprint, new public
    JWK, and a durable idempotency key.
-3. The registry verifies that the identity is active and managed, both keys are
-   valid and distinct, the previous thumbprint matches both registry state and
-   verified lifecycle history, and no competing rotation occupies that
-   previous-key slot.
-4. The registry prepares `KEY_ROTATION` with authoritative stream-chain metadata
-   and persists the exact unsigned canonical envelope plus both key bindings.
+3. The registry checks that the identity permits rotation, both keys are valid
+   and distinct, and the previous thumbprint matches its authoritative state.
+4. The registry prepares `KEY_ROTATION` with authoritative stream-chain metadata.
+   `v1` durably reserves the predecessor and saves the envelope/key bindings;
+   `v2` preparation is stateless and reserves nothing. For `v2`, atomic admission
+   at submission rejects stale chain fields and keys against the pending journal
+   as well as the stored head. Neither strategy permits two accepted successors.
 5. The SDK parses the envelope as untrusted input and independently verifies its
    FQDN, log context, chain, timestamp, previous thumbprint, and complete new JWK.
 6. The SDK adds `sigs.prev_op` with the previous key and `sigs.new_op` with the
    pending new key over the identical `signedBytes`.
-7. The registry revalidates canonical encoding, preparation continuity, both
-   signatures, current protocol status, prior logged state, and the persisted
-   key bindings.
-8. The registry publishes the new key as the sole live `ku` key and advances
-   its internal active-key record with an expected-previous-key compare-and-swap.
-9. The registry appends the exact persisted completed bytes unchanged.
+7. The registry revalidates canonical encoding, predecessor continuity, both
+   signatures, permitted lifecycle state, and key bindings, then durably owns the
+   exact submitted bytes. A pending predecessor is not a substitute for the SDK's
+   verified lifecycle checks.
+8. The registry converges the sole live `ku` key and internal active-key record
+   under expected-previous-key protection.
+9. The registry appends the exact persisted completed bytes unchanged. Server
+   publication/append order is adapter-owned: `v2` finishes the log entry before
+   switching the served operational key. SDKs MUST NOT assume publication leads
+   append or that a journal acknowledgment means either has completed.
 10. After publication and append converge, the agent activates the new private
     key for application signing and supersedes the previous key.
 
 Steps 8 and 9 cannot be one atomic transaction. The durable submission record
-therefore remains retryable after process failure, and the registry reconciles
-stale submitting or indeterminate records without relying on the caller. Until
-the append completes, current continuity verification fails closed. The agent
+therefore remains recoverable after process failure, and the registry reconciles
+pending records without relying on the caller. If publication leads append,
+current continuity verification fails closed until the append completes. The agent
 MUST persist the exact completed entry and pause application signing before
 submission can cause publication. It remains paused until acceptance is bound to
 those bytes and local activation is durably recorded. The SDK requires durable
@@ -550,8 +562,9 @@ signatures, and append retries, and the SDK invokes its lifecycle mutation
 instead. Operator-specific clients may expose prepared later-event APIs when a
 client-held entity key makes split signing necessary, but those APIs are not
 part of the portable `RegistryClient` contract. Every event after genesis still
-uses an authoritative predecessor reservation and exact-byte submission
-contract.
+requires atomic predecessor enforcement and exact-byte submission. A durable
+preparation reservation is one strategy; stateless preparation followed by
+atomic admission against the journal/head is another.
 
 `PreparedRegistryEvent` is the untrusted transport container defined by the
 registry design: exact `entryBytes`. The SDK passes them to `ParsePreparedEvent`
@@ -562,9 +575,16 @@ from stream state. Only the resulting validated
 authenticated registry response from being mistaken for a binding-validated
 event.
 
-For the current registry adapter, `PrepareIssuance` uses
+For `v1`, `PrepareIssuance` uses
 `GET {baseUrl}/api/v1/agent/{domain}/tlog/issuance/prepare` with no request body
 and sends the supplied idempotency key as the `Idempotency-Key` header.
+For `v2`, the route is `GET {baseUrl}/v2/agent/{domain}/tlog/issuance/prepare`;
+its response is deterministic for the unissued registration, not a keyed
+reservation. The optional registration `issuance_entry` is another untrusted
+source of these prepared bytes, not a different signing flow. `v2` rotation
+preparation uses POST at `/v2/agent/{domain}/tlog/key-rotation/prepare`, writes
+nothing, and can return different timestamps on later calls. Persist the selected
+preparation and completed bytes locally; do not depend on keyed replay.
 The service derives the operational public key from the authenticated identity's
 previously registered key and returns exact partially signed canonical entry
 bytes. The SDK treats that response as
@@ -578,7 +598,7 @@ The service authenticates and authorizes preparation and submission. Submission
 accepts already prepared canonical entry bytes and MUST NOT add, remove, or
 rewrite signed fields.
 
-The idempotency mapping is durable:
+The `v1` idempotency mapping is durable:
 
 - the same identity, idempotency key, and entry-byte hash returns the original
   submission state or accepted result;
@@ -593,8 +613,10 @@ The adapter preserves structured failure semantics. A non-2xx response becomes
 a typed `indeterminate`/`rejected` `SubmissionResult` or a typed
 `RegistrySubmissionError`, never a generic failure or a successful result. Both
 representations retain the registry error code and whether the same bytes are
-retryable. Busy, indeterminate, timeout, and unknown transport outcomes retry
-only the identical persisted entry with the same idempotency key. Validation,
+retryable. Busy, indeterminate, timeout, and unknown transport outcomes recover
+only the identical persisted entry, retaining the same key for `v1`. `v2`
+acknowledged journal entries are observed without reposting, under
+[Proof-Backed Submission Confirmation](#proof-backed-submission-confirmation). Validation,
 preparation mismatch, and idempotency mismatch failures are terminal for that
 prepared entry. In [Known Foundry create](13-known-foundry.md#issuance-recovery),
 the SDK MUST recover and verify any accepted ISSUANCE before making the operation
@@ -604,14 +626,18 @@ be treated as acceptance of the losing bytes. Unresolved submission remains
 recoverable. An SDK MUST NOT turn an unclassified failure into a fresh rotation
 or issuance attempt.
 
-Preparation state includes an expiry and the reserved prior-stream revision.
+For `v1`, preparation state includes an expiry and the reserved prior-stream revision.
 Only an expired preparation that is durably known never to have entered
 submission may be atomically replaced. `submitting`, `indeterminate`, and
 `accepted` records are never reclaimed or regenerated.
 Concurrent stream advancement causes a deterministic stale-preparation error
 rather than silent chain-field replacement. The assigned index and final event
 reference are append results and are not retroactively inserted into the signed
-entry.
+entry. `v2` has no preparation lease to reclaim. A new preparation is allowed
+only when the SDK durably knows the old bytes never entered submission, or after
+an explicit recovery decision backed by authoritative non-acceptance evidence.
+An absent current head, a later `wrong_state`, or a scan that has not found the
+entry yet is not such evidence.
 
 ```
 TYPE SubmissionResult
@@ -638,6 +664,59 @@ If an authorized event with invalid chain fields is nevertheless included, the
 stream is in terminal verification failure. Neither the registry nor an SDK
 resubmits corrected bytes or appends a corrective successor; historical
 inclusion of the valid prefix may still be reported separately.
+
+### Proof-Backed Submission Confirmation
+
+`v2` submission returns HTTP 202 `submitting` with the SHA-256 `entry_hash` of
+the exact journaled bytes. Validate that hash and persist the acknowledgment.
+The registry now owns append recovery; SDK resumes poll evidence without
+resubmitting. Before acknowledgment, a lost response remains indeterminate:
+reconcile the saved stream first, then permit only exact-byte resubmission if
+needed. Never create another entry, regenerate signatures, or append directly.
+`wrong_state` after head advancement can describe an entry already included;
+it does not establish non-acceptance. Preserve the error and reconcile.
+
+A managed `v2` issuance or rotation requires proof-backed confirmation configured
+before preparation or key generation. The dependency is a proof-verifying reader
+bound to the saved registration's exact `lr`, using independently accepted log
+and witness policy and the existing trusted-checkpoint store. Persist the mode
+and registration target with the operation; restore and validate them on resume.
+The same mechanism MAY strengthen `v1` recovery without requiring a `chain_head`
+that its server does not supply. Do not infer required confirmation from the
+concrete class of an injected registry client.
+
+Confirmation accepts an occurrence only after it verifies:
+
+- the original FQDN, stream, log origin, signed context, and expected key bindings;
+- inclusion of the exact saved entry bytes at the reported index, under accepted
+  checkpoint, witness, timestamp, and consistency policy; and
+- authorized lifecycle history connecting those bytes to the original ISSUANCE.
+
+Equal logical `eventId` with different signature bytes is not acceptance of the
+saved submission. Return the verified occurrence's index and final reference,
+plus the hash of its exact bytes. Historical acceptance alone does not prove
+current publication or authorize an old key after a later rotation or same-name
+replacement. Issuance still requires public readiness checks; rotation still
+requires current publication verification and durable activation before unpausing.
+
+Management `chain_head` (`type`, `event_id` when supplied, `index`, final `lr`)
+is an untrusted locator. Use a matching saved result or head as a fast lookup,
+then verify the occurrence and its history. If the head has advanced, is absent,
+or belongs to a replacement registration, search only the saved stream through
+the existing verified history/bundle source or a bounded scan. Never rebind to
+current management `publication_config.log_ref`. Status is an optional hint:
+its absence or failure MUST NOT prevent an independent valid log proof from
+confirming historical inclusion, and it never authorizes retrying authentication
+anonymously or bypassing current publication checks.
+
+Polling requires a finite deadline/cancellation budget and bounded attempts,
+bytes, and history work. Reuse authenticated evidence within those bounds;
+unchanged checkpoints SHOULD NOT trigger repeated whole-log scans. Do not require
+a whole-log scan once per poll or introduce a new indexing service for this
+feature. A bounded full scan is a fallback for deployments without usable hints
+or bundles, not the only confirmation path. Invalid proofs never establish
+acceptance. Missing evidence, budget exhaustion, and deadlines retain unresolved
+state and the signing/activation block; they do not justify replacement bytes.
 
 ## Destination-Only Migration
 
@@ -1457,7 +1536,7 @@ Parse, option, unsafe-destination, redirect, response-limit, canonicalization,
 signature, context, and chain errors are non-transient. A retry cannot repair
 those errors without changing input or configuration. Genuine network outages,
 timeouts, pending submissions, and unavailable checkpoints may be transient.
-An indeterminate append result is retried with the same idempotency key and exact
+An indeterminate direct append result is retried with the same idempotency key and exact
 entry bytes, never by regenerating timestamps or signatures.
 
 ### Checkpoint Failure Diagnostics

@@ -1028,13 +1028,13 @@ Superseded keys are not retained on live endpoints; historical verification uses
 public key material recorded in the lifecycle log.
 
 Keys progress through three local management states. During operational rotation,
-the new public key is published before the event append while its private key
-remains locally pending for application signing; application signing pauses until
-publication and append converge.
+the new private key remains locally pending for application signing even if its
+public key is already served. Server publication/append order is adapter-owned;
+application signing pauses until both converge and local activation completes.
 
 | State | Description | In draft 01 live JWKS? | Used for signing? |
 |-------|-------------|----------------------|-------------------|
-| Pending | Generated but not yet promoted locally | Only during the bounded publish-before-append rotation window | Binding-owned proof via `SignKey` only |
+| Pending | Generated but not yet promoted locally | May be served during rotation convergence, before local activation | Binding-owned proof via `SignKey` only |
 | Active | Current application signing key for this provider | Yes, except while the pending successor is published during rotation | Yes, except while rotation is reconciling |
 | Superseded | Rotated out; retained only in log/archive/KMS for audit | No | No |
 
@@ -1454,23 +1454,25 @@ substitutes for that signature. A log binding may require additional signatures;
      newOperationalThumbprint:      newKey.Thumbprint(),
      timestamp:                     Now(),
    }
-6. reservation = logBinding.ReservePredecessor(previousKey.Thumbprint())
-7. prepared = logBinding.PrepareEvent(event, reservation)
-                                                      // includes binding-owned chain metadata
+6. Obtain authoritative predecessor metadata through the selected coordinator.
+7. Prepare the event with binding-owned chain metadata. A direct writer reserves
+   the predecessor; a managed adapter may enforce it atomically at submission.
 8. prepared.Sign(PreviousOperational, keyProvider.SignKey(previousKid, prepared.signedBytes))
 9. Add every binding-owned signature. For c2sp-tlog:
      prepared.Sign(NewOperational, newKeyProvider.SignKey(newKid, prepared.signedBytes))
 10. Construct and durably persist the managed-rotation recovery state, including
-    the exact complete prepared bytes, their hash, the idempotency key, both key
-    bindings, and `applicationSigningPaused=true`.
+    the exact complete prepared bytes, their hash, the idempotency key where
+    supported, registry URL/API, original registration/stream, confirmation mode,
+    both key bindings, and `applicationSigningPaused=true`.
 11. Invoke the required application-signing controller to pause new signatures.
     If either persistence or pausing fails, do not submit the rotation.
-12. Publish JWKS{keys: [newKey]} at the selected live ku URI, advance registry
-    state with expected-previous-key CAS, and verify the served representation.
-    If any TXT tag changes, entity-sign and publish the updated TXT here under
-    existing authority rules. The current JWKS contains only the new key;
-    the local key remains pending for application signing.
-13. Append the exact persisted prepared bytes unchanged, enforcing reservation CAS.
+12. Submit the exact persisted bytes through the selected coordinator. It owns
+    log append and publication convergence, with atomic predecessor enforcement.
+    Observe an acknowledged journal entry without issuing another append.
+13. The coordinator converges JWKS{keys: [newKey]} at the selected live ku URI,
+    registry state, and accepted log inclusion in its server-defined order.
+    If any TXT tag changes, entity-sign and publish under existing authority
+    rules. The local key remains pending for application signing.
 14. Persist every submission transition. On an indeterminate result, remain paused
     while the registry reconciles the same bytes; never regenerate the event.
 15. After an accepted result is bound to the exact entry hash and new key, persist
@@ -1496,11 +1498,13 @@ support before generation. Verify that the generated key uses the selected
 algorithm before preparing or submitting the event. Configuration changes alone
 do not rotate or replace the active signer.
 
-Publication of the new live key precedes the immutable `KEY_ROTATION` append,
-as required by draft 01. These are not an atomic distributed transaction, so
-implementations expose a durable, server-reconciled operation rather than
-claiming one-shot atomicity. During the bounded publication-to-append interval,
-continuity verification fails closed. Runtimes MUST prevent new application
+Publication and the immutable `KEY_ROTATION` append are not an atomic
+distributed transaction. The SDK does not prescribe the server's internal order:
+`v2` switches the live key after finishing the append; a publication-first
+coordinator can expose a temporary continuity gap that verification rejects.
+Both require accepted log continuity and verified current publication before
+local activation. Implementations expose a durable, server-reconciled operation
+rather than claiming one-shot atomicity. Runtimes MUST prevent new application
 signatures from the time the recoverable rotation is first persisted until local
 activation is durably complete.
 
@@ -1535,8 +1539,12 @@ The durable state MUST contain enough information to validate and resume the
 same operation after process restart: normalized domain, exact log reference,
 previous/new provider references and key bindings (IDs/thumbprints or equivalent),
 exact completed entry bytes and their SHA-256 hash (stored or recomputable and
-checked), idempotency key, latest structured submission result, whether local
-activation completed, and whether application signing is paused. The pending
+checked), idempotency key where supported, registry URL and resolved API,
+original registration-instance binding, confirmation mode, latest structured
+submission result, whether local activation completed, and whether application
+signing is paused. Validate the saved management target before any resume request;
+new deployment settings cannot retarget an unresolved operation. See
+[05](05-transport-and-registry.md#managed-lifecycle-operation-contract). The pending
 private key remains in the target `KeyProvider` and MUST be recoverable by its
 recorded reference. Recover both providers from saved references, not changed
 deployment settings. Resolvers MUST reopen the provider state identified by each
@@ -1563,8 +1571,12 @@ that is still listed but unavailable is not completed supersession; recovery MUS
 fail closed.
 Its state handling is:
 
-- prepared, submitting, or indeterminate: ensure signing is paused and retry the
-  exact bytes with the same idempotency key;
+- prepared, submitting, or indeterminate: ensure signing is paused and recover
+  only the saved exact bytes under the selected adapter's rules. `v1` retains its
+  idempotency key; after `v2` journal acknowledgment, observe proof-backed
+  confirmation without reposting. Before acknowledgment, reconcile first, then
+  permit only exact-byte retry if needed. Restore required confirmation on resume
+  under [11](11-c2sp-tlog-binding.md#proof-backed-submission-confirmation);
 - accepted but not activated: do not create a new event; reconcile activation and
   supersession idempotently from the accepted record;
 - activated but still paused: restore application signing to the saved active

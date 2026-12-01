@@ -47,6 +47,24 @@ Server assumptions for 13 are in
 open decisions are in [08](08-open-questions.md#known-foundry-create).
 Named registration is not yet available on deployed servers.
 
+## Registry Compatibility
+
+All SDK bindings target both the Identity Digital DNSid API (`api="v1"`,
+`/api/v1`) and the open DNSid Server API (`api="v2"`, `/v2`). These are explicit
+management contracts, not DNSid protocol versions. Verification, record profiles,
+public URLs, log trust, and OIDC issuer approval remain independent.
+
+[05](05-transport-and-registry.md#management-contract-selection) defines the
+supported-operation matrix, registration-instance safety, and recovery target.
+[11](11-c2sp-tlog-binding.md#proof-backed-submission-confirmation) defines exact-byte
+confirmation after a journal acknowledgment. [12](12-configuration-loading.md)
+defines `registry.api` and `DNSID_REGISTRY_API`. Foundry remains a `v1` product
+module. Full `v2` lifecycle mutation support is blocked on an atomic server-side
+expected-instance check; SDKs must report that limit rather than risk mutating a
+replacement registration. These are design requirements, not new implementation
+coverage claims. The [Go first-pass review](../registry-api-review.md) records
+which choices to retain and which need follow-up.
+
 ## Configuration
 
 [`DnsidConfig`](01-core-identity-manager.md#initialization) is the single core
