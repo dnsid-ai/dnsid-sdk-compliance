@@ -69,9 +69,22 @@ another checked-in fixture format:
 - `docs/sdk-design/conformance/lifecycle-transitions.json`
 - `docs/sdk-design/conformance/c2sp-lifecycle-selection.json`
 - `docs/sdk-design/conformance/c2sp-managed-trust-selection.json`
+- `docs/sdk-design/conformance/registry-management.json`
 
 Its adapters construct the SDK-native lifecycle events and C2SP evidence needed
 to execute those shared semantic expectations.
+
+Registry-management scenarios run through separate native adapters: a temporary
+Go test overlay, built TypeScript packages, and the selected Python checkout.
+They exercise API selection, injected wrappers, saved recovery targets, exact-byte
+journal confirmation, and rotation activation without changing SDK sources.
+The [scenario contract and coverage limits](docs/sdk-design/conformance/README.md#registry-management)
+distinguish simulated restarts from durable-store and real-server integration.
+Run only this suite with:
+
+```sh
+.venv/bin/python harness/run.py --filter registry --out /tmp/registry-management-report.md
+```
 
 ## How it works
 

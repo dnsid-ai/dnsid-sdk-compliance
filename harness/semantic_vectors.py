@@ -11,6 +11,7 @@ import context_chain
 import migration_vectors
 import nested_revocation
 import selection_enumeration
+from registry_vectors import load_registry_suite
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -78,6 +79,7 @@ def load_semantic_suites() -> list[dict]:
             }
         )
     suites = [
+        load_registry_suite(),
         {
             "suite": "http-message-signatures",
             "path": "docs/sdk-design/conformance/http-message-signatures.json",

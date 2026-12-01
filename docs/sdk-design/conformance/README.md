@@ -9,6 +9,90 @@ The compliance harness also consumes the auto-discovered YAML suites under
 release conformance metadata, deterministic TXT-record generation and entity-key
 signing, and the separate six-state protocol status document.
 
+## Registry management
+
+[`registry-management.json`](registry-management.json) tests the management
+contracts in [05](../05-transport-and-registry.md#management-contract-selection),
+durable recovery in
+[11](../11-c2sp-tlog-binding.md#proof-backed-submission-confirmation), and
+[rotation activation](../01-core-identity-manager.md#operational-key-rotation).
+API selectors do not select DNSid record versions or verification trust.
+
+| Group | Required observation |
+|---|---|
+| Selection and transport | Default `v1` and explicit `v2` use their own routes. Unknown selectors and missing `v2` URLs fail before requests. Authentication errors, redirects and missing routes do not cause fallback. |
+| Unsupported operations and inputs | Ignored selectors, nonempty metadata, keyed creation, client authority, product-only flows and unsafe lifecycle mutations fail locally. Exact-domain managed creation remains supported. |
+| Creation uncertainty | A lost response does not cause a second creation. Failure after creation retains known facts and URL/API for recovery. |
+| Injected wrappers | Required confirmation and target checks apply before preparation, persistence or key generation. |
+| Recovery binding | Changing URL, API or original stream on resume causes no management request. Removing required confirmation also fails before requests. |
+| Journal recovery | Acknowledged `v2` submissions are observed without reposting. Lost responses and `wrong_state` remain recoverable through exact-byte proof. Any pre-acknowledgment retry preserves saved bytes. |
+| Proof confirmation | Valid original occurrences remain provable after later heads or management outages. A different stream, invalid checkpoint, or valid ES256 signature-only copy cannot prove acceptance of the saved complete bytes. Repeated successful confirmation reuses authenticated history. |
+| Rotation | Signing remains paused until inclusion, current publication and durable activation converge, in either publication/append order. |
+| Existing `v1` behavior | Resume reuses the original idempotency key and complete bytes rather than preparing again. |
+
+### Script and observation contract
+
+Each case has `kind`, inputs, and `expected` observations. Adapters receive
+inputs separately; they MUST NOT receive or inspect the expected result.
+`schemaVersion=1` uses these script kinds:
+
+- `client`: construct the configured client and call `operation` once.
+  `reply` and optional `detailReply` provide HTTP status, headers and JSON
+  content, or a lost-response transport error. `bodyFixture` names `creation`
+  or `detail` from the shared publication fixture.
+- `confirmation`: give the native proof verifier signed checkpoint/entry
+  evidence and the exact saved entry. `repeats` uses the same reader.
+- `workflow`: execute `begin`, then the listed `resume` stages for issuance
+  or rotation. Each stage reopens clients and readers while retaining isolated
+  recovery records and provider-held keys. Stage fields change transport inputs,
+  available log evidence, served keys, or deployment configuration.
+
+`harness/registry_vectors.py` builds the common disposable signing keys and
+signed evidence from the existing C2SP corpus. It re-signs the management
+issuance with domain-valued GI `example.test` and updates the rotation's
+predecessor. The ES256 alternate-copy case retains two valid signatures over
+the same signed payload but different complete bytes. The loader supplies
+`registryCase` and `registryFixtures`; native adapters verify cryptography
+without acceptance flags.
+
+All cases use `expected.ok=true` to mean the scenario executed. SDK rejection
+is a separate `lastError=native` observation. Unexpected exceptions, process
+crashes, compile failures and malformed bridge output are adapter failures,
+not successful rejections. Unavailable native APIs report `CapabilityMissing`
+and count as `MISSING`, not compliant passes.
+
+Adapters MUST report observed request paths, saved-state snapshots, preparation
+and submission counts, key generation, repeated signing, and byte comparisons
+where requested. `allPostsMatchSaved` requires persistence and the signing or
+activation block before each POST. The optional pre-acknowledgment retry cases
+do not prescribe a retry on every resume; any actual retry must preserve the
+same bytes. Successful historical inclusion is separate from current readiness.
+
+### Coverage limits
+
+The suite uses injected management HTTP transports and local raw log sources.
+Rotation publication uses entity-signed TXT, served JWKS/status inputs, and
+native publication verification. Issuance recovery keeps application-owned
+readiness unavailable, so those cases do not establish complete ACTIVE setup.
+
+Restart stages model reopened dependencies and copied recovery state. They do
+not establish filesystem durability, process locking, concurrent admission,
+power-loss recovery, organization-context persistence, public DNS/TLS, or real
+server interoperability. The history-reuse case counts raw history-source
+acquisitions; it is not a network or load benchmark. Native tests must also
+check scanner byte/deadline limits and cancellation.
+
+Run the shared suite against the selected checkouts after rebuilding changed SDK
+artifacts:
+
+```sh
+.venv/bin/python harness/run.py --filter registry --out /tmp/registry-management-report.md
+```
+
+WIP checkout results are provisional. Do not add known-bug exemptions merely
+because an implementation has not finished, or advance coverage trackers from
+these scenarios alone.
+
 ## HTTP Message Signatures
 
 [`http-message-signatures.json`](http-message-signatures.json) exercises the
