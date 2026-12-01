@@ -38,11 +38,26 @@ if naming=$(python3 "$root/ci/check_entity_naming.py" . 2>&1); then
 else
   fail "entity naming" "$(printf '%s' "$naming" | head -3 | tr '\n' ';')"
 fi
-# canonical policy files: byte-identical to policy/ in this repo
-if [ -f SECURITY.md ]; then
-  if cmp -s SECURITY.md "$root/policy/SECURITY.md"; then ok "SECURITY.md" "matches policy/SECURITY.md"
-  else fail "SECURITY.md" "differs from dnsid-sdk-compliance/policy/SECURITY.md (VIR-009, OSS-021)"; fi
-else fail "SECURITY.md" "missing (VIR-001)"; fi
+# GitHub inherits the organization policy unless a repository overrides it.
+security_policy=$(mktemp) || exit 2
+trap 'rm -f "$security_policy"' EXIT
+if curl --fail --silent --show-error --location --max-time 30 \
+    https://raw.githubusercontent.com/dnsid-ai/.github/main/SECURITY.md \
+    --output "$security_policy"; then
+  if naming=$(python3 "$root/ci/check_entity_naming.py" --security-policy "$security_policy" 2>&1); then
+    ok "organization security policy" "available; attribution names Known Systems AI, Inc."
+    for policy in .github/SECURITY.md SECURITY.md docs/SECURITY.md; do
+      [ -f "$policy" ] && break
+    done
+    if [ -f "$policy" ]; then
+      if cmp -s "$policy" "$security_policy"; then ok "$policy" "matches dnsid-ai/.github/SECURITY.md"
+      else fail "$policy" "differs from dnsid-ai/.github/SECURITY.md (VIR-009, OSS-021)"; fi
+    else ok "SECURITY.md" "inherited from dnsid-ai/.github"; fi
+  else
+    fail "organization security policy" "$(printf '%s' "$naming" | head -3 | tr '\n' ';')"
+  fi
+else fail "organization security policy" "could not fetch dnsid-ai/.github/SECURITY.md (VIR-001)"; fi
+# Other canonical policy files remain in policy/ in this repo.
 if [ -f CODE_OF_CONDUCT.md ]; then
   if cmp -s CODE_OF_CONDUCT.md "$root/policy/CODE_OF_CONDUCT.md"; then ok "CODE_OF_CONDUCT.md" "matches policy/CODE_OF_CONDUCT.md"
   else fail "CODE_OF_CONDUCT.md" "differs from dnsid-sdk-compliance/policy/CODE_OF_CONDUCT.md (Legal §12)"; fi

@@ -58,6 +58,14 @@ def naming_errors(text: str, *, attribution: bool = True) -> list[str]:
     return errors
 
 
+def check_security_policy(path: Path) -> list[str]:
+    text = path.read_text(encoding="utf-8")
+    errors = naming_errors(text, attribution=False)
+    if ENTITY not in text:
+        errors.insert(0, f"first-party attribution must name {ENTITY}")
+    return [f"{path}: {message}" for message in errors]
+
+
 def check_repo(root: Path) -> list[str]:
     """Read tracked first-party files, excluding dependencies and test fixtures."""
     paths = subprocess.check_output(
@@ -70,7 +78,7 @@ def check_repo(root: Path) -> list[str]:
         errors.append(f"{root / path}: {message}")
 
     for alternatives in (
-        ("LICENSE", "LICENSE.txt"), ("NOTICE", "NOTICE.txt"), ("SECURITY.md",)
+        ("LICENSE", "LICENSE.txt"), ("NOTICE", "NOTICE.txt")
     ):
         if not any(Path(name) in files for name in alternatives):
             fail(Path(alternatives[0]), "required authoritative file is missing")
@@ -93,6 +101,9 @@ def check_repo(root: Path) -> list[str]:
         )
         metadata = path.name in {"package.json", "pyproject.toml"}
         if not (legal or policy or metadata or source):
+            continue
+        if path.name == "SECURITY.md":
+            errors.extend(check_security_policy(root / path))
             continue
         text = (root / path).read_text(encoding="utf-8")
         if metadata:
@@ -118,7 +129,7 @@ def check_repo(root: Path) -> list[str]:
             elif legal:
                 # Ignore the instructional example, not the rest of the license.
                 own_text = STANDARD_LICENSE_EXAMPLE.sub("", text)
-            if (legal or path.name == "SECURITY.md") and ENTITY not in own_text:
+            if legal and ENTITY not in own_text:
                 fail(path, f"first-party attribution must name {ENTITY}")
             for message in naming_errors(own_text, attribution=False):
                 fail(path, message)
@@ -157,9 +168,18 @@ def check_repo(root: Path) -> list[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("repos", nargs="+", type=Path)
+    parser.add_argument("repos", nargs="*", type=Path)
+    parser.add_argument("--security-policy", type=Path,
+                        help="check the organization security policy separately")
     args = parser.parse_args()
+    if not args.repos and args.security_policy is None:
+        parser.error("provide a repository or --security-policy")
     errors = []
+    if args.security_policy is not None:
+        try:
+            errors.extend(check_security_policy(args.security_policy))
+        except (OSError, ValueError) as exc:
+            errors.append(f"{args.security_policy}: cannot check security policy: {exc}")
     for root in args.repos:
         try:
             errors.extend(check_repo(root))
@@ -168,7 +188,7 @@ def main() -> int:
     for error in errors:
         print(error, file=sys.stderr)
     if not errors:
-        print(f"Entity naming passed for {len(args.repos)} repositories.")
+        print("Entity naming passed.")
     return bool(errors)
 
 
