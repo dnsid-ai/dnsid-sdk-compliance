@@ -485,7 +485,7 @@ governance service and the operational key at the agent. The SDK flow is:
    A failed check keeps the prepared bytes and sends nothing; countersigning retries.
 6. The fully signed canonical entry is durably persisted, then submitted through
    the selected management adapter. A `v1` submission uses its durable idempotency
-   key; `v2` journals exact bytes and ignores that header.
+   key; `v2` journals exact bytes and the adapter sends no idempotency header.
 7. The service revalidates both signatures and all context, persists the exact
    entry bytes, and appends them unchanged.
 8. The service returns an accepted result, or a journal acknowledgment such as
@@ -578,13 +578,21 @@ event.
 For `v1`, `PrepareIssuance` uses
 `GET {baseUrl}/api/v1/agent/{domain}/tlog/issuance/prepare` with no request body
 and sends the supplied idempotency key as the `Idempotency-Key` header.
-For `v2`, the route is `GET {baseUrl}/v2/agent/{domain}/tlog/issuance/prepare`;
-its response is deterministic for the unissued registration, not a keyed
-reservation. The optional registration `issuance_entry` is another untrusted
-source of these prepared bytes, not a different signing flow. `v2` rotation
-preparation uses POST at `/v2/agent/{domain}/tlog/key-rotation/prepare`, writes
-nothing, and can return different timestamps on later calls. Persist the selected
-preparation and completed bytes locally; do not depend on keyed replay.
+For `v2` (contract `0.3.0`), the route is `GET {baseUrl}/v2/agent/{domain}/prepare/issuance`
+with no `Idempotency-Key`; its response is deterministic for the unissued
+registration, not a keyed reservation. The registration's `issuance_entry`
+(standard base64) is another untrusted source of the same prepared bytes, not a
+different signing flow. `v2` rotation preparation uses
+`POST {baseUrl}/v2/agent/{domain}/prepare/key-rotation`, writes nothing, and can
+return different timestamps on later calls. Routes come from
+[05: Operation Routes](05-transport-and-registry.md#operation-routes). Persist the
+selected preparation and completed bytes locally; do not depend on keyed replay.
+
+The `v2` contract calls prepared entries opaque and names their current encoding
+an implementation detail. The SDK does not relax this boundary for that reason:
+it parses and validates every prepared entry with this binding before signing,
+adds only its own signatures without re-encoding, and fails closed on bytes it
+cannot parse. A future encoding needs a binding or profile update, not a bypass.
 The service derives the operational public key from the authenticated identity's
 previously registered key and returns exact partially signed canonical entry
 bytes. The SDK treats that response as
@@ -679,11 +687,24 @@ it does not establish non-acceptance. Preserve the error and reconcile.
 A managed `v2` issuance or rotation requires proof-backed confirmation configured
 before preparation or key generation. The dependency is a proof-verifying reader
 bound to the saved registration's exact `lr`, using independently accepted log
-and witness policy and the existing trusted-checkpoint store. Persist the mode
-and registration target with the operation; restore and validate them on resume.
-The same mechanism MAY strengthen `v1` recovery without requiring a `chain_head`
-that its server does not supply. Do not infer required confirmation from the
+and witness policy and the existing trusted-checkpoint store. Before any request,
+compare the reader's bound `lr` with the operation's saved log reference; a
+different stream, including the current stream of a same-name replacement, is an
+`ArgumentError`. Persist the mode and registration target with the operation;
+restore and validate them on resume. Do not infer required confirmation from the
 concrete class of an injected registry client.
+
+The same mechanism MAY strengthen `v1` recovery. `v1` supplies no `chain_head`, so
+an SDK that accepts proof observation for `v1` locates the entry from the accepted
+result's index or a bounded search of the saved stream. An implementation that
+cannot do so rejects proof observation for `v1` at configuration time, before
+preparation; it never leaves an accepted `v1` submission waiting for a hint that
+will not come.
+
+The `v2` adapter classifies submission outcomes under
+[05: `v2` Submission Outcomes](05-transport-and-registry.md#v2-submission-outcomes).
+A `v2` 200 `accepted` receipt is a locator: verify that occurrence before
+activation, as for any other hint.
 
 Confirmation accepts an occurrence only after it verifies:
 
@@ -699,8 +720,11 @@ current publication or authorize an old key after a later rotation or same-name
 replacement. Issuance still requires public readiness checks; rotation still
 requires current publication verification and durable activation before unpausing.
 
-Management `chain_head` (`type`, `event_id` when supplied, `index`, final `lr`)
-is an untrusted locator. Use a matching saved result or head as a fast lookup,
+Management `chain_head` is an untrusted locator. In `v2` contract `0.3.0` it
+carries `type`, `index`, `event_id`, and `lr`, where `lr` is the final event
+reference `<lr>@<index>`. A `chain_head` that is absent, partial, or malformed is
+ignored as a hint; it does not make the management read fail and is not evidence
+about the submission. Use a matching saved result or head as a fast lookup,
 then verify the occurrence and its history. If the head has advanced, is absent,
 or belongs to a replacement registration, search only the saved stream through
 the existing verified history/bundle source or a bounded scan. Never rebind to
@@ -711,7 +735,11 @@ anonymously or bypassing current publication checks.
 
 Polling requires a finite deadline/cancellation budget and bounded attempts,
 bytes, and history work. Reuse authenticated evidence within those bounds;
-unchanged checkpoints SHOULD NOT trigger repeated whole-log scans. Do not require
+unchanged checkpoints SHOULD NOT trigger repeated whole-log scans. Reused
+evidence is limited to entries verified against an authenticated checkpoint,
+counts against the same byte budget, and is discarded when the checkpoint changes.
+It is scoped to confirmation: readers used for ordinary verification do not gain
+a cache of entries, verified or not, from this rule. Do not require
 a whole-log scan once per poll or introduce a new indexing service for this
 feature. A bounded full scan is a fallback for deployments without usable hints
 or bundles, not the only confirmation path. Invalid proofs never establish

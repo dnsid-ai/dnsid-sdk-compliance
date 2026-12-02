@@ -145,3 +145,50 @@ fence balance were checked in all nine changed/new documents.
 
 Not checked: No SDK tests, live APIs, public DNS, production PKI, or load tests
 were run. No implementation code or coverage trackers were changed.
+
+## Update for server contract 0.3.0
+
+| Repository | Branch | Commit |
+|---|---|---|
+| server | `main` | `f254d47b739dea481f18ff58bb20e45fe88a1c98` (contract `0.3.0`) |
+| dnsid | `main` | `2145acd9245e2fa8083af91b4116400e96e325d8` |
+
+Server #233 moved the `v2` prepare routes to `prepare/issuance` and
+`prepare/key-rotation` and removed the record, signature and reject routes.
+It also changed revoke to the four specification reason codes, removed
+`error_code` and the `Idempotency-Key` parameter, limited submission states to
+`submitting` and `accepted`, and made unknown `/v2` routes answer 404
+`not_found`. The `v1` routes on `dnsid` main are unchanged, so the two APIs now
+have different prepare paths.
+
+`scripts/test-server.sh` from dnsid-go `d7241ff` fails against `f254d47` with
+`404 [not_found]: no route at /v2/agent/…/tlog/issuance/prepare`. The TypeScript
+and Python branches use the same paths. The shared suite still passes because its
+fake registries route prepare requests by suffix.
+
+Design changes in this update:
+
+- [05](sdk-design/05-transport-and-registry.md#operation-routes): a route table
+  for each API, the `v2` wire rules, and no `Idempotency-Key` on `v2`.
+- [05](sdk-design/05-transport-and-registry.md#v2-contract-version): a
+  fail-closed check of `info.version` from `/openapi.json` before the first `/v2`
+  request, so route drift fails as `UnsupportedRegistry` instead of looking
+  like a missing agent.
+- [05](sdk-design/05-transport-and-registry.md#v2-submission-outcomes): one
+  outcome table for issuance and rotation. Response-validation failures and
+  `wrong_state` are unknown outcomes, not rejections. A `200 accepted` receipt
+  is a locator for proof, not acceptance.
+- [05](sdk-design/05-transport-and-registry.md#managed-lifecycle-operation-contract):
+  records without a saved target are `v1`; the URL comes from explicit recovery
+  input or an enclosing validated document, never from current settings.
+- One `UnsupportedRegistry` type across modules, including Foundry.
+- [11](sdk-design/11-c2sp-tlog-binding.md#proof-backed-submission-confirmation):
+  the confirmation reader must be bound to the saved `lr`; an unusable
+  `chain_head` is ignored; proof observation on `v1` must locate entries without
+  `chain_head` or be refused; reused evidence is verified, bounded and scoped to
+  confirmation.
+- The `v2` record read is unsupported, and the open questions now state the
+  required stream condition and the contract-versioning question.
+
+Not changed: the conformance vectors and harness. They do not yet assert these
+rules; see the [coverage limits](sdk-design/conformance/README.md#coverage-limits).

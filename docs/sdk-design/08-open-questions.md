@@ -22,12 +22,23 @@ Design: [13](13-known-foundry.md). Server assumptions and gates:
 
 ### Open-server lifecycle instance protection
 
-Which atomic condition will the open server accept for revoke, retire, cancel,
-and unregister: an immutable registration ID or an expected original stream?
-The current FQDN `id` is reusable and cannot protect a replacement registration.
-A preflight read does not solve this. Until the server implements and tests the
-condition, SDK `v2` lifecycle mutations remain disabled under
+When will the open server check an expected original stream atomically on
+revoke, retire, and cancel? Contract `0.3.0` revoke takes only `{reason}`, cancel
+and retire take no body, and there is no unregister route. The FQDN `id` is
+reusable and cannot protect a replacement registration, and a preflight read does
+not solve this. The SDK requirement is the stream from the saved
+`publicationConfig.logRef`, refused by the server when it is no longer the name's
+current stream. Until the server implements and tests the condition, SDK `v2`
+lifecycle mutations remain disabled under
 [05](05-transport-and-registry.md#registration-instance-safety). Owner: server API.
+
+### Open-server contract versioning
+
+Which `info.version` changes does the open server treat as compatible? It is
+pre-1.0, and `0.2.0` to `0.3.0` moved routes. Until the server states a
+compatibility rule, each SDK release lists exact supported versions under
+[05](05-transport-and-registry.md#v2-contract-version), and a server upgrade
+needs an SDK release before `v2` clients work. Owner: server API.
 
 ### Open-server creation recovery
 

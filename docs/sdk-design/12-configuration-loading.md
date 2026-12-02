@@ -422,7 +422,10 @@ when `registryUrl` is absent and `api` resolves to `v1`. With `v2`, an absent
 URL is an argument error. The convenience constructor passes the merged API to
 the same registry constructor; explicit code options take precedence over loaded
 values. An injected registry client owns its target and contract, which managed
-workflows must receive explicitly. Loaders never probe a server. Recovery uses
+workflows must receive explicitly. Loaders and constructors never contact a
+server; the `v2` contract version check in
+[05](05-transport-and-registry.md#v2-contract-version) runs at the first `/v2`
+request. Recovery uses
 the saved URL/API and instance binding, not a fresh environment selection.
 
 ## Foundry Create Composition

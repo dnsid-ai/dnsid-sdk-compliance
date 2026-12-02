@@ -106,7 +106,10 @@ profiles, not DNSid protocol versions or a claim that one replaces the other.
 Unknown values fail at construction with `ArgumentError`. Selection does not
 probe routes, follow redirects, or fall back after 404, 405, authorization,
 validation, or transport failures. The configured base URL excludes the management
-prefix; adapters join it with the selected prefix and operation path once.
+prefix; adapters join it with the selected prefix and the operation path from
+[Operation Routes](#operation-routes) once. The `v2`
+[contract version check](#v2-contract-version) is a fail-closed guard, not
+selection: it never changes the API, a route, or the supported operations.
 Selection MUST NOT rewrite public `ku`, `ek`, `su`, capabilities or log URLs,
 change `v=` or `lr`, infer an OIDC issuer, or select verification trust.
 
@@ -119,12 +122,87 @@ management contract to managed workflows. An optional method whose absence
 silently means `v1` is insufficient. Validate required confirmation dependencies
 before allocating keys, preparing events, or making mutations.
 
+#### `v2` Contract Version
+
+The open server is pre-1.0 and changes its contract between minor versions:
+contract `0.3.0` moved both prepare routes and removed the record, signature,
+and reject routes of `0.2.0`. Under `/v2`, an unknown route answers 404
+`not_found`, the same code as an unknown agent, so route drift cannot be told
+apart from a missing registration. This design describes `v2` contract `0.3.0`
+(server commit `f254d47`).
+
+The server serves its contract at unauthenticated `GET {registryUrl}/openapi.json`;
+`info.version` names the contract it speaks. Each SDK release lists the exact `v2`
+contract versions its adapter implements. Before the first `/v2` request a client
+makes, the adapter reads this document once:
+
+- without credentials, under the same transport policy, redirect rejection,
+  deadline, and decoded-size limit as management calls;
+- a version that is not listed, a missing or malformed `info.version`, or a 4xx
+  answer (a server older than `0.3.0` has no such route) returns
+  `UnsupportedRegistry` naming the served version, before any management request,
+  preparation, or key generation;
+- a 5xx answer or transport failure is returned as that failure, and the next
+  call reads again;
+- a match is kept for the lifetime of that client. A resumed operation builds a
+  new client and checks again.
+
+The document is not trust input. It never selects `v1`, enables an operation,
+or changes a route; it only stops an adapter from speaking a contract it does
+not implement. `v1` has no such check. A version failure is not a submission
+outcome: a saved operation stays unresolved, keeps its bytes, and is not marked
+terminally failed.
+
+#### Operation Routes
+
+Adapters build each path from this table. They MUST NOT derive a `v2` path from
+a `v1` path by replacing the prefix; the routes differ.
+
+| Operation | `v1` | `v2` (contract `0.3.0`) |
+|---|---|---|
+| `RegisterAgent` | `POST /api/v1/agent` | `POST /v2/agent` |
+| `GetRegistration` | `GET /api/v1/agent/{domain}/status` | `GET /v2/agent/{domain}/status` |
+| `CanonicalRecordContent` | `POST /api/v1/agent/{domain}/record` | None; `UnsupportedRegistry` |
+| `PublishSignature` | `POST /api/v1/agent/{domain}/signature` | None; `UnsupportedRegistry` |
+| `PrepareIssuance` | `GET /api/v1/agent/{domain}/tlog/issuance/prepare` | `GET /v2/agent/{domain}/prepare/issuance` |
+| `PrepareKeyRotation` | `POST /api/v1/agent/{domain}/tlog/key-rotation/prepare` | `POST /v2/agent/{domain}/prepare/key-rotation` |
+| `SubmitPreparedEvent` | `POST /api/v1/agent/{domain}/tlog/events` | `POST /v2/agent/{domain}/tlog/events` |
+| `RevokeAgent`, `RetireAgent`, cancel | Product routes below | Routes exist; disabled under [Registration Instance Safety](#registration-instance-safety) |
+| Unregister | `DELETE /api/v1/agent/{domain}` | None; `UnsupportedRegistry` |
+
+`{domain}` is one percent-encoded path segment. Product-only operations
+(onboarding, Live, proof, verification, challenge) have only `v1` routes.
+
+`v2` wire rules for contract `0.3.0`:
+
+- Every error is `{error, message}`; `error` is the stable code the adapter
+  classifies. Preserve the HTTP status, the code, and the message.
+- The contract defines no `Idempotency-Key`. The `v2` adapter does not send it
+  on any request. A key passed to a common method stays the SDK's local operation
+  identifier.
+- Creation answers HTTP 201 with `id`, `domain`, `publication_config`, and
+  `issuance_entry`, the prepared ISSUANCE bytes in standard base64 (not base64url).
+- A submission answers 202 `submitting` or 200 `accepted`, always with
+  `entry_hash`, the lowercase hex SHA-256 of the exact submitted bytes; `accepted`
+  adds `index`, `lr` (the final event reference), and `key_id` for a rotation.
+  There is no `error_code` member and no other state.
+- Management detail carries `chain_head` with `type`, `index`, `event_id`, and
+  `lr` (the final event reference), and `chain_record_status`. Both are
+  untrusted hints under
+  [11](11-c2sp-tlog-binding.md#proof-backed-submission-confirmation).
+- Every timestamp is UTC with whole seconds.
+
 #### Supported Operations
 
-This table describes the reviewed contracts, not future server features. An
-unsupported operation returns a typed `UnsupportedRegistry` error identifying
-the contract and operation before network I/O or key generation. It MUST NOT
-silently discard input or substitute a different workflow.
+This table describes the reviewed contracts (`v2` contract `0.3.0`), not future
+server features. An unsupported operation returns a typed `UnsupportedRegistry`
+error identifying the contract and operation before network I/O or key
+generation. It MUST NOT silently discard input or substitute a different workflow.
+
+Every SDK surface raises the same `UnsupportedRegistry` type for this condition,
+including product modules such as Foundry. A module MAY raise a subtype that adds
+context, but a caller that catches the core type catches every unsupported-contract
+failure.
 
 | Operation or guarantee | `v1` | `v2` |
 |---|---|---|
@@ -133,11 +211,13 @@ silently discard input or substitute a different workflow.
 | GI/root/zone/tier/environment selectors and nonempty metadata | Supported as documented below | Reject locally: server ignores these fields |
 | Registration authority | Read management detail | Read management detail; anonymous access permitted only for explicitly configured loopback use |
 | Account onboarding, Live/proof, Foundry, client signature publication, audit/operational administration, remote verification | Product operations as documented | Unsupported by this adapter |
-| List, detail, canonical record read, issuance preparation, rotation preparation, event submission | Supported | Supported; `/record` is not permission for client entity signing |
-| Revoke, retire, cancel, unregister | Existing product behavior | Disabled until atomic registration-instance protection exists |
-| Issuance preparation | GET; durable keyed preparation | GET; deterministic from registration until issued; header does not reserve a preparation |
-| Rotation preparation | Durable keyed reservation | Stateless; calls in different seconds may differ; header ignored |
-| Submission recovery | Durable keyed result replay | Exact-byte journal acknowledgment, then proof-backed observation; header ignored |
+| List, detail, issuance preparation, rotation preparation, event submission | Supported | Supported |
+| Canonical record read (`/record`) | Supported | Unsupported: no route in `0.3.0`; the registry signs managed records |
+| Revoke, retire, cancel | Existing product behavior | Disabled until atomic registration-instance protection exists |
+| Unregister | Existing product behavior | Unsupported: no route |
+| Issuance preparation | GET; durable keyed preparation | GET; deterministic from registration until issued; reserves nothing |
+| Rotation preparation | Durable keyed reservation | Stateless POST; calls in different seconds may differ; reserves nothing |
+| Submission recovery | Durable keyed result replay | Exact-byte journal acknowledgment, then proof-backed observation |
 | OIDC | Separate issuer/profile | No issuer in the reviewed server; not a protocol or permanent adapter prohibition |
 
 For `v2`, an operational public key is required even with an exact domain.
@@ -163,6 +243,14 @@ A preflight status read cannot remove the replacement race. Until `v2` offers
 such a condition, revoke, retire, cancel, and unregister remain unsupported even
 on a first attempt. Do not emulate them with direct log appends. Adding this
 server guarantee is required for full lifecycle management with both APIs.
+
+In `v2` contract `0.3.0`, revoke takes only `{reason}` with one of the
+specification's four codes (`keyCompromise`, `policyViolation`, `superseded`,
+`cessationOfOperation`); cancel and retire take no body; no route carries an
+instance condition; and there is no unregister route. The condition SDKs need is
+the original stream from the saved `publicationConfig.logRef`, checked by the
+server in the same transaction as the mutation. The FQDN, a status preflight, or
+an `id` that equals the FQDN does not meet it.
 
 ### Unified Registration
 
@@ -408,6 +496,22 @@ account, or stream. Restoring proof observation is mandatory when saved state
 requires it. Credentials remain separate secrets and may be refreshed for the
 same authorized context.
 
+Records and snapshots written before management selection existed have no
+`registryApi`, `registryUrl`, or `confirmationMode`. An empty string counts as
+absent. Such a record is `v1` with `keyed_replay`, because `v1` was the only
+contract when it was written. Its URL is not inferred:
+
+- A standalone issuance or rotation record resumes only after the caller supplies
+  the target through an explicit recovery input, not from current environment or
+  file settings. The SDK writes that target into the record before any request,
+  and later resumes validate against it.
+- A record inside an enclosing document that already holds a validated registry
+  URL, such as a Foundry recovery document, takes the URL from that document.
+- A publication snapshot without `registryApi` is `v1`; it binds to the target of
+  the `v1` client that waits on it. A `v2` client rejects it.
+
+A record that names a target never falls back to these rules.
+
 An unknown append outcome is recovered under the selected adapter's rules using
 only the identical saved entry bytes. `v1` retains the same idempotency key;
 `v2` does not gain replay guarantees from that header. After a `v2` journal
@@ -480,9 +584,11 @@ identity, keys, signatures, log context, and chain fields.
 ```
 FUNCTION RegistryClient(config: RegistryConfig) -> RegistryClient
   // Resolve api once. managementBase = registryUrl + selected management prefix.
+  // Paths come from Operation Routes; managementBase marks a path both APIs share.
+  // v2 checks the contract version before its first request.
   // The operation signatures below are common SDK names. The detailed product
   // workflows, keyed replay, and organization authorization describe v1 unless
-  // qualified by Management Contract Selection. Common v2 routes use /v2.
+  // qualified by Management Contract Selection.
 
 RegistryClient.RegisterAgent(input: AgentRegistrationInput,
                              idempotencyKey?: string) -> AgentRegistration
@@ -538,7 +644,8 @@ RegistryClient.ReissueLiveProof(domain: string, requestId: string,
   // earlier one.
 
 RegistryClient.CanonicalRecordContent(domain: string, signingKid: string) -> CanonicalRecordContentResponse
-  // POST {managementBase}/agent/{domain}/record with JSON body { "signingKid": signingKid }.
+  // v1 only: POST {baseUrl}/api/v1/agent/{domain}/record with JSON body
+  // { "signingKid": signingKid }. v2: UnsupportedRegistry before network I/O.
   // Registry returns the exact unsigned Canonical() string it wants this identity to sign,
   // plus the signing kid it associated with the request. The SDK MUST validate both
   // before signing; this response is not trusted input. In the current product
@@ -557,8 +664,9 @@ RegistryClient.PublishSignature(domain: string, sig: string) -> PublishedRecord
 
 RegistryClient.PrepareIssuance(domain: string,
                                idempotencyKey: string) -> PreparedRegistryEvent
-  // GET {managementBase}/agent/{domain}/tlog/issuance/prepare with no request body.
-  // v1 sends Idempotency-Key; v2 does not provide keyed preparation replay.
+  // v1: GET {baseUrl}/api/v1/agent/{domain}/tlog/issuance/prepare with no request
+  // body and the Idempotency-Key header. v2: GET {baseUrl}/v2/agent/{domain}/prepare/issuance
+  // with no body and no Idempotency-Key; it provides no keyed preparation replay.
   // The registry uses the authenticated identity's previously registered
   // operational public key and returns the exact partially signed canonical JCS
   // entry bytes as the response body. Treat the body as untrusted input.
@@ -572,8 +680,9 @@ RegistryClient.PrepareIssuance(domain: string,
 
 RegistryClient.PrepareKeyRotation(domain: string, request: KeyRotationPreparationRequest,
                                   idempotencyKey: string) -> PreparedRegistryEvent
-  // POST {managementBase}/agent/{domain}/tlog/key-rotation/prepare.
-  // v1 sends Idempotency-Key; v2 ignores it and reserves nothing at preparation.
+  // v1: POST {baseUrl}/api/v1/agent/{domain}/tlog/key-rotation/prepare with the
+  // Idempotency-Key header. v2: POST {baseUrl}/v2/agent/{domain}/prepare/key-rotation
+  // with no Idempotency-Key; it reserves nothing at preparation.
   // Encode request using wire fields previous_key_id and public_key.
   // Treat the returned envelope as untrusted input. Parse it with the bound log
   // implementation against the identity's verified log reference, independently reproduce signedBytes, verify the domain,
@@ -581,8 +690,9 @@ RegistryClient.PrepareKeyRotation(domain: string, request: KeyRotationPreparatio
   // previous-key authorization and every binding-owned signature.
 
 RegistryClient.RevokeAgent(domain: string, agentId: string, reason: RegistryRevocationReason) -> LifecycleResponse
-  // POST {baseUrl}/api/v1/agent/{domain}/revoke with JSON body
-  // { "agent_id": agentId, "reason": reason }.
+  // v1 only: POST {baseUrl}/api/v1/agent/{domain}/revoke with JSON body
+  // { "agent_id": agentId, "reason": reason }. v2: UnsupportedRegistry until
+  // Registration Instance Safety is met.
   // The registry persists REVOKED before scheduling cleanup and transparency-log
   // convergence. The SDK MUST NOT prepare or append a second REVOCATION event.
   // If scheduling fails after persistence, the registry returns a retryable error.
@@ -591,15 +701,15 @@ RegistryClient.RevokeAgent(domain: string, agentId: string, reason: RegistryRevo
   // a different reason is a conflict.
 
 RegistryClient.RetireAgent(domain: string, agentId: string) -> LifecycleResponse
-  // POST {baseUrl}/api/v1/agent/{domain}/retire with JSON body
-  // { "agent_id": agentId }. The immutable agent ID prevents a retry from
+  // v1 only: POST {baseUrl}/api/v1/agent/{domain}/retire with JSON body
+  // { "agent_id": agentId }. v2: UnsupportedRegistry, as for RevokeAgent. The immutable agent ID prevents a retry from
   // retiring a replacement identity registered under the same domain. The
   // registry owns RETIREMENT append and convergence; the SDK MUST NOT append one.
 
 RegistryClient.SubmitPreparedEvent(domain: string, entryBytes: bytes,
                                    idempotencyKey: string) -> SubmissionResult
   // POST {managementBase}/agent/{domain}/tlog/events with entryBytes as the exact
-  // application/json request body. v1 sends Idempotency-Key; v2 ignores it.
+  // application/json request body. v1 sends Idempotency-Key; v2 does not send it.
   // Recover only the same complete canonical bytes under the adapter's rules;
   // v2 journal acknowledgment requires proof observation, not another POST.
   // A non-2xx response is normalized to a typed indeterminate/rejected
@@ -967,6 +1077,11 @@ governance persistence also require server integration tests, not SDK coordinati
 | Matching logical event ID, changed signatures, or invalid inclusion/history | Not acceptance of saved bytes; signing/activation remains blocked. |
 | Changed registry URL/API on resume | Binding error before a recovery request; configuration cannot move the operation. |
 | Unchanged checkpoint during repeated confirmation polls | Reuse bounded authenticated evidence; do not scan the whole log on each poll. |
+| `v1` and `v2` preparation and submission | Each uses its own route from [Operation Routes](#operation-routes); no `v2` request carries `Idempotency-Key`. |
+| `v2` server serves an unlisted, missing, or unreadable contract version | `UnsupportedRegistry` (or the transport error) before any management request, preparation, or key generation; saved operations stay unresolved. |
+| `v2` canonical record read, signature publication, or unregister | `UnsupportedRegistry` before network I/O. |
+| Each `v2` submission outcome in [the classification table](#v2-submission-outcomes), for issuance and rotation | The saved state and resume behavior in the table; the same result for both workflows. |
+| Saved record or snapshot without `registryApi`/`registryUrl` | Treated as `v1`; no URL taken from current settings; standalone records need explicit recovery input. |
 
 #### PublishedRecord
 
@@ -1003,3 +1118,29 @@ SDK coordinators MUST NOT scatter case-folded product-code comparisons. In `v2`,
 `wrong_state` can follow successful inclusion after the head advances; reconcile
 saved-stream evidence before treating it as rejection. No evidence by the deadline
 means unresolved, not accepted and not proof that the entry was never journaled.
+
+##### `v2` Submission Outcomes
+
+The `v2` adapter classifies every outcome of `SubmitPreparedEvent` as below.
+Managed issuance and rotation use the same classification. "Unknown" means the
+bytes may be journaled: keep them, keep signing or activation blocked, reconcile
+through [proof-backed confirmation](11-c2sp-tlog-binding.md#proof-backed-submission-confirmation),
+and retry only the identical bytes, which the server answers idempotently.
+
+| Outcome | Saved state | Next step |
+|---|---|---|
+| 202 `submitting` with `entry_hash` equal to the SHA-256 of the saved bytes | `submitting` (acknowledged) | Observe through proof; never POST again. |
+| 200 `accepted` with matching `entry_hash` | `submitting` with the receipt kept as a locator | Verify the occurrence through proof before activation; the receipt alone is not acceptance. |
+| Any 2xx with a missing or different `entry_hash`, an unknown `state`, or a body that does not parse | `indeterminate` | Unknown; never `rejected`. |
+| 409 `submission_busy` | `indeterminate` | Not journaled by this request; retry the identical bytes. |
+| 409 `wrong_state` | `indeterminate` | Unknown: the entry can already be in the log behind a later head. Reconcile; never `rejected` by itself. |
+| 422 `invalid_entry`, `preparation_mismatch`, or `signature_invalid` | `rejected` | Terminal for these bytes; the server refused them before journaling. |
+| 404 `not_found` | `indeterminate` | Unknown; it is not evidence that the bytes were not accepted. |
+| 401 or 403 | Unchanged | Authorization error; no anonymous retry. |
+| 503 `tlog_unavailable`, other 5xx, timeout, or lost response | `indeterminate` | Unknown. |
+| Any other 4xx code | `indeterminate` | Unknown, with the code preserved, until the adapter table names it. |
+
+An SDK-local validation failure of a 2xx response, such as an entry-hash
+mismatch, is an unknown outcome and never a rejection. `UnsupportedRegistry`,
+contract-version, configuration, and authorization errors leave a saved operation
+unresolved; none of them marks it terminally failed or permits new bytes.

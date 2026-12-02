@@ -86,6 +86,13 @@ bounded bytes, deadlines and cancellation. Source method-call counts are not
 network-download counts. Cross-call caching for arbitrary custom sources is
 not required.
 
+`schemaVersion=1` predates `v2` contract `0.3.0`. It does not yet assert the
+per-API prepare routes, the absence of `Idempotency-Key` on `v2`, the `v2`
+contract version check, the `v2` submission outcome table, or the `{error, message}`
+error shape from [05](../05-transport-and-registry.md#operation-routes). Its fake
+registries route prepare requests by suffix, so a stale prepare route still
+passes. Passing this suite does not show `0.3.0` interoperability.
+
 Run the shared suite against the selected checkouts after rebuilding changed SDK
 artifacts:
 
