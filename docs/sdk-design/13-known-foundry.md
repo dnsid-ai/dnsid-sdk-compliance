@@ -164,18 +164,9 @@ application `trustedEntities` or `VerifyDomain` policy.
 
 ### Server Compatibility and Enablement
 
-Foundry is the Identity Digital product profile, not the portable registration
-facade for every DNSid server. It requires the `v1` management contract. A `v2`
-selection, including on an injected client, returns `UnsupportedRegistry` before
-onboarding, key provisioning, or registration. This is the core
-`UnsupportedRegistry` type from
-[05](05-transport-and-registry.md#supported-operations), or a Foundry subtype of
-it, never an unrelated class with the same name. Do not fall back to ordinary
-creation or infer organization/Live/proof support from shared lifecycle routes.
-An injected client must identify its contract explicitly; wrapping it must not
-bypass this gate. Open-server registration and issuance use
-[05](05-transport-and-registry.md#management-contract-selection) and
-[11](11-c2sp-tlog-binding.md#proof-backed-submission-confirmation).
+Foundry requires the `v1` [management API](05-transport-and-registry.md#management-apis).
+A `v2` selection, including on an injected client, returns `UnsupportedRegistry`
+before onboarding, key provisioning, or registration.
 
 If the onboarding read in step 1 returns 404 or 405, or a response without `org_id`
 or `ek.status`, `Create` returns `UnsupportedRegistry` before any mutation. A response
@@ -388,7 +379,6 @@ base64url; timestamps are RFC 3339 UTC.
 |---|---|
 | `schemaVersion`, `phase` | `1`; `creation-pending`, `identity-known`, `proof-pending`, `issuance-accepted`, or `complete`. |
 | `registryUrl`, `organizationId`, `name` | Operation key. |
-| `registryApi` | Resolved management contract, always `v1` for Foundry; validate with the saved URL on resume. A document without it, or with an empty value, was written before selection existed: read it as `v1`. |
 | `governanceId`, `logTrust` | Resolved expected bindings, using 12's names. |
 | `keySource`, `currentKeySource` | Non-secret provider reference; current reference after rotation if different. |
 | `initialPublicKey`, `currentPublicKey` | Initial JWK; current JWK after verified rotation if different. |
@@ -397,7 +387,7 @@ base64url; timestamps are RFC 3339 UTC.
 | `registryStatus`, `signingPaused` | Last observed registry status; `true` after an observed terminal state or key-binding mismatch. |
 | `proof` | Exact challenge, signature request, and latest outcome. |
 | `publicationConfig`, `oidcIssuerUrl`, `entityPublicKey` | Publication snapshot, issuer, and entity public JWK. |
-| `issuance` | Prepared and completed bytes, `entryHash`, submission state (per 11), log reference and index, acceptance facts, and the management target and confirmation mode. A saved issuance without a target, or with empty target values, takes the document's validated `registryUrl` with `v1` and `keyed_replay` under [05](05-transport-and-registry.md#managed-lifecycle-operation-contract); it is not a binding change. |
+| `issuance` | Prepared and completed bytes, `entryHash`, submission state (per 11), log reference and index, acceptance facts. |
 
 `proof-pending` lasts until the proof outcome is saved. `identity-known` covers a
 saved ID and domain with no unsettled proof, including ISSUANCE preparation and
@@ -425,7 +415,7 @@ text. Errors keep progress; calling `Create` or `Active` again resumes.
 | `KEY_MISMATCH` | The supplied key differs from the existing identity (server HTTP 409, PR #3304). Remedy text points to the one-identity-per-cloud guidance ([D9, #63](https://github.com/Identity-Digital/known-foundry/issues/63)). |
 | `KEY_REVOKED` | The organization API credential is revoked (E4). Not inferred from a generic 403. |
 | `SigningPaused` | Signing is paused; see [Signing](#signing). |
-| `UnsupportedRegistry` | The core type from 05. The registry does not serve the Identity Digital onboarding contract, or the selection is `v2`; see [Server Compatibility](#server-compatibility-and-enablement). |
+| `UnsupportedRegistry` | The registry does not serve the Identity Digital onboarding contract; see [Server Compatibility](#server-compatibility-and-enablement). |
 | Busy, deadline, unsupported contract or algorithm, workflow outcome, terminal identity | Separate categories with structured causes. |
 
 Keep `422 IDEMPOTENCY_MISMATCH` and Live `409 IDEMPOTENCY_CONFLICT` as their own

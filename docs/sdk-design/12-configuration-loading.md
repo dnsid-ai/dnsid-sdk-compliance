@@ -230,8 +230,8 @@ rejected.
 | `DNSID_LOG_POLICY_URL` | `logTrust.policyUrl` | string |
 | `DNSID_LOG_POLICY_FILE` | `logTrust.policyDocument` | path; loader reads the file bytes |
 | `DNSID_LOG_TRUST_PROFILE_FILE` | `logTrust.profile` | path; loader reads and parses the file |
-| `DNSID_REGISTRY_URL` | `registry.registryUrl` | string; base URL without management prefix |
-| `DNSID_REGISTRY_API` | `registry.api` | `v1` or `v2`; other nonempty values are `ArgumentError` |
+| `DNSID_REGISTRY_URL` | `registry.registryUrl` | string |
+| `DNSID_REGISTRY_API` | `registry.api` | `v1` or `v2`; another nonempty value is an `ArgumentError` |
 | `DNSID_API_KEY` | `RegistryClientFromEnvironment` only; not `LoadedConfig` | trimmed secret, absent if empty |
 | `DNSID_CONFIG_DIR` | `keySource.cliDirectory` | string |
 | `DNSID_KEY_STORE` | `keySource.keyStorePath` | string |
@@ -270,25 +270,9 @@ not core identity construction or counterparty policy.
 |---|---|
 | `dnsid` | `DnsidConfig`, validated by the `IdentityManager` constructor. |
 | `logTrust` | `LogTrust`; exactly one of `managed`, `profile` (inline document), or `policyUrl`. `policyDocument` has no file member; supply it through `DNSID_LOG_POLICY_FILE` or code. |
-| `registry` | `RegistryConfig` (`registryUrl`, `api`), validated by the `RegistryClient` constructor. `api` accepts `v1` or `v2`; omission stays absent until construction. |
+| `registry` | `RegistryConfig`, validated by the `RegistryClient` constructor. |
 | `foundry` | `FoundryConfig`, a plain data type owned by this loader; the loader checks members and types, and the [Foundry module](13-known-foundry.md#configuration-and-trust) validates and resolves values. |
 | `keySource` | `KeySource`; availability and provider settings validated by the selected factory. |
-
-For the open server, configure both values explicitly:
-
-```json
-{
-  "registry": { "registryUrl": "https://registry.example", "api": "v2" }
-}
-```
-
-This selects management behavior only. It supplies no log trust, issuer, or
-publication URLs. `v2` requires an explicit registry URL; omission MUST NOT send
-`v2` calls to the `v1` loopback default. Environment and file loading preserve
-absence; construction defaults omitted `api` to `v1`. Changing only the URL in a
-field-wise merge does not reset an inherited API: deployments changing servers
-must set both fields. Explicit `api="v1"` can replace a loaded `v2` in every
-binding, including bindings that cannot represent scalar-empty overlays.
 
 For Foundry create, a file can add:
 
@@ -418,15 +402,8 @@ credential. `RegistryClientFromEnvironment` reads `DNSID_API_KEY` directly,
 trims it, and passes it to `RegistryClient` without storing it in `LoadedConfig`.
 Explicit caller credentials take precedence. The constructor applies the
 [05](05-transport-and-registry.md#registry-responsibilities) loopback default
-when `registryUrl` is absent and `api` resolves to `v1`. With `v2`, an absent
-URL is an argument error. The convenience constructor passes the merged API to
-the same registry constructor; explicit code options take precedence over loaded
-values. An injected registry client owns its target and contract, which managed
-workflows must receive explicitly. Loaders and constructors never contact a
-server; the `v2` contract version check in
-[05](05-transport-and-registry.md#v2-contract-version) runs at the first `/v2`
-request. Recovery uses
-the saved URL/API and instance binding, not a fresh environment selection.
+when `registryUrl` is absent and `api` is `v1`. Explicit code options take
+precedence over loaded values for `api`, as for `registryUrl`.
 
 ## Foundry Create Composition
 
@@ -480,10 +457,6 @@ verify` reads; there are no SDK-local aliases.
 | CLI `config.json` without `status_url`, with `server_url` | `statusUrl` absent; not derived. |
 | `DNSID_DNS_SERVER` empty or whitespace | Field absent; constructor default applies. |
 | `DNSID_API_KEY` set | `LoadEnvironment` contains no credential; `RegistryClientFromEnvironment` passes it only to the registry client. |
-| API omitted / `v1` / `v2` / unknown | Loaders preserve absence or the valid selection; construction defaults only omission to `v1`; unknown values fail without network work. |
-| `v2` configured through environment, file, or code | Same `/v2` management adapter; explicit URL required; no change to public URLs, log trust, issuer, or identity-record profile. |
-| Loaded `v2`, explicit code `v1` | `v1` wins; changing only `registryUrl` does not reset `api`. |
-| Recovery record says `v2`, new environment says `v1` | Restore/validate the saved target; do not send the unresolved operation through the new contract. |
 | `DNSID_PRIVATE_HOSTS=" , "` | Field absent. |
 | `DNSID_DNSSEC_MODE=bogus` | Loader fails with `ArgumentError` before construction. |
 | File sets `trustedEntities: [a]`, overlay sets `[]` | Result is `[]`, deny all. |
