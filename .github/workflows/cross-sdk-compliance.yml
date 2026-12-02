@@ -84,6 +84,10 @@ jobs:
             DNSID_PY_DIR="$GITHUB_WORKSPACE/sdks/dnsid-py" \
             DNSID_COOKBOOK_DIR="$GITHUB_WORKSPACE/sdks/dnsid-cookbook"
 
+      # Started before the long run so it is ready when hosted-create needs it.
+      - name: Start local registry for hosted create() parity
+        run: make local-registry
+
       - name: Run compliance suite, C2SP matrix, and hosted create() parity
         run: |
           make run c2sp-matrix hosted-create \

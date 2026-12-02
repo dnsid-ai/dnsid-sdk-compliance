@@ -26,5 +26,29 @@ class HostedCreateHarnessTest(unittest.TestCase):
         self.assertEqual(h.canonical_category("workflow-outcome"), h.canonical_category("workflow_outcome"))
 
 
+class ClassifyTest(unittest.TestCase):
+    SDKS = {"go": [], "python": [], "typescript": []}
+    TS_KNOWN = h.Scenario("s", "", (200, {}), None, {}, known_divergence={"typescript": "why"})
+
+    def test_no_failures_pass(self):
+        self.assertEqual(h.classify([], h.Scenario("s", "", (200, {}), None, {}), self.SDKS), ("pass", [], []))
+
+    def test_known_sdk_failures_diverge_without_failing(self):
+        failures = ["typescript: httpStatus=0", "parity: typescript outcome {} != go {}"]
+        self.assertEqual(h.classify(failures, self.TS_KNOWN, self.SDKS), ("DIVERGES (known)", failures, []))
+
+    def test_other_sdk_failure_still_fails(self):
+        result, known, unexpected = h.classify(["typescript: x", "python: y"], self.TS_KNOWN, self.SDKS)
+        self.assertEqual((result, known, unexpected), ("FAIL", ["typescript: x"], ["python: y"]))
+
+    def test_resolved_divergence_fails_until_marker_removed(self):
+        result, _, unexpected = h.classify([], self.TS_KNOWN, self.SDKS)
+        self.assertEqual(result, "FAIL")
+        self.assertIn("typescript: now matches", unexpected[0])
+
+    def test_divergence_of_sdk_not_run_is_ignored(self):
+        self.assertEqual(h.classify([], self.TS_KNOWN, {"go": []})[0], "pass")
+
+
 if __name__ == "__main__":
     unittest.main()

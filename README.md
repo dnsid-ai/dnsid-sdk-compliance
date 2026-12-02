@@ -20,7 +20,7 @@ git clone https://github.com/dnsid-ai/dnsid-py ~/dnsid-py
 ```bash
 make run                       # builds shims + venv, runs everything, writes report.md
 make run DNSID_TS_DIR=/elsewhere/dnsid-ts   # override an SDK checkout
-make hosted-create             # Known Foundry create() parity against a registry emulator
+make local-registry hosted-create   # Known Foundry create() parity against cmd/local-registry (Docker)
 .venv/bin/python harness/run.py --filter canonical --sdks go,ts   # subset
 ```
 
@@ -254,8 +254,9 @@ main branches on every pull request, after changes land on `main`, on manual
 dispatch, and daily. This repository owns that workflow because it owns the
 canonical fixtures and harness being validated.
 
-It also runs `make hosted-create`. That target runs each SDK's Known Foundry
-`create()` against a registry emulator and compares the requests and results. See
+It also runs `make local-registry hosted-create`. That target runs each SDK's Known
+Foundry `create()` against `cmd/local-registry` and compares the results. Fault
+scenarios that a real registry cannot produce run against a built-in emulator. See
 [docs/hosted-flow-tests.md](docs/hosted-flow-tests.md).
 
 ## What a compliant result means

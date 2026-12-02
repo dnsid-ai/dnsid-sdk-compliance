@@ -3,15 +3,16 @@
 
 Protocol fixtures (``run.py``) feed bytes to SDK verifiers. This suite instead
 runs each SDK's configured ``create(name)`` facade, from environment
-configuration to HTTP calls, against a registry emulator. For every scenario
-it checks that Go, Python, and TypeScript send the same requests and return
-the same outcome. See docs/hosted-flow-tests.md.
+configuration to HTTP calls, against a registry. For every scenario it checks
+that Go, Python, and TypeScript return the same outcome and, where the
+requests can be observed, send the same requests. See docs/hosted-flow-tests.md.
 
-The emulator serves the two endpoints ``create()`` uses
-(``GET /api/v1/org/onboarding`` and ``POST /api/v1/agent``) under the wire
-contract in docs/sdk-design/05 and 13. ``--registry-url`` runs the same SDK
-drivers against an external registry such as ``cmd/local-registry serve`` and
-reports outcomes without the emulator's request assertions.
+By default the registry scenarios run against ``cmd/local-registry`` at
+``--registry-url`` (http://127.0.0.1:7755; ``make local-registry`` starts it).
+Fault scenarios need responses a real registry cannot be made to give, such
+as 404 or 503 from onboarding, so they always run against the built-in
+emulator. ``--emulator`` runs every scenario against the emulator, for hosts
+without a local registry.
 """
 
 from __future__ import annotations
@@ -25,6 +26,8 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
+import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -93,6 +96,7 @@ def error_body(code: str) -> dict[str, str]:
 
 
 ACTIVE_KEY_STORE = {"active": {**PRIVATE_JWK, "alg": "EdDSA", "use": "sig", "kid": thumbprint()}, "retained": [], "pending": []}
+DEFAULT_REGISTRY_URL = "http://127.0.0.1:7755"
 
 
 @dataclass
@@ -102,6 +106,8 @@ class Scenario:
     onboarding: tuple[int, Any]
     agent: tuple[int, Callable[[str], Any]] | None
     # Spec-required observations. "category" uses canonical_category spelling.
+    # Against the local registry, "domain" is not checked: the registry assigns
+    # it, and parity still requires every SDK to get the same one.
     expected: dict[str, Any]
     # Requests (method, path) the emulator must observe, in order, from every
     # SDK. None means the spec only requires "no mutation": no create request.
@@ -109,6 +115,11 @@ class Scenario:
     env: dict[str, str] = field(default_factory=dict)
     # Local key-store document; None leaves DNSID_KEY_STORE pointing at no file.
     key_store: dict[str, Any] | None = field(default_factory=lambda: ACTIVE_KEY_STORE)
+    # A category the spec rules out, for rows that only say "not X".
+    forbidden_category: str = ""
+    # True when the scenario needs a registry response that a real registry
+    # cannot be made to give. Fault scenarios always run on the emulator.
+    fault: bool = False
     # SDK -> reason, while that SDK knowingly differs. Its failures report
     # DIVERGES, never pass; other SDKs' failures still fail, and the row fails
     # once the SDK matches so the marker gets removed.
@@ -129,19 +140,19 @@ SCENARIOS = [
         "accepted-without-domain", "Registry accepts creation without a domain; resumable error that keeps the ID.",
         (200, READY_ONBOARDING), (202, accepted_without_domain),
         {"ok": False, "resumable": True, "identityId": AGENT_ID},
-        [ONBOARD, CREATE],
+        [ONBOARD, CREATE], fault=True,
     ),
     Scenario(
         "onboarding-not-found", "Registry without the onboarding endpoint: UnsupportedRegistry, no mutation.",
         (404, error_body("NOT_FOUND")), None,
         {"ok": False, "category": "unsupportedregistry", "resumable": False},
-        [ONBOARD],
+        [ONBOARD], fault=True,
     ),
     Scenario(
         "governance-not-started", "Onboarding without gi or governance_domain: resumable not-ready error, not UnsupportedRegistry, no mutation.",
         (200, {"org_id": ORG, "ek": {"status": "verified"}}), None,
         {"ok": False, "resumable": True},
-        [ONBOARD],
+        [ONBOARD], forbidden_category="unsupportedregistry", fault=True,
     ),
     Scenario(
         "identity-selector-rejected", "DNSID_GOVERNANCE_ID in the environment: ArgumentError before any registry call.",
@@ -151,24 +162,27 @@ SCENARIOS = [
         known_divergence={"typescript": "wraps the ArgumentError in a FoundryError with category `unsupported-contract`."},
     ),
     Scenario(
-        "empty-provider", "Configured key store has no key: KEY_MISSING, no key generated, no registry mutation.",
+        # Spec 12 makes the key-store file format binding-defined, so no shared
+        # file means "provider with no keys". A configured store that does not
+        # exist is the one empty-provider input every binding reads the same way.
+        "key-store-missing", "DNSID_KEY_STORE names a file that does not exist: KEY_MISSING, no key generated, no registry mutation.",
         (200, READY_ONBOARDING), (202, challenge_pending),
         {"ok": False, "category": "keymissing"},
         None, key_store=None,
         known_divergence={"typescript": "marks KEY_MISSING resumable; Go and Python do not."},
     ),
     Scenario(
-        "onboarding-unavailable", "Onboarding not configured (cmd/local-registry today): 503 preserved, no mutation.",
+        "onboarding-unavailable", "Onboarding not configured (503): status preserved, no mutation.",
         (503, error_body("SERVICE_UNAVAILABLE")), None,
         {"ok": False, "resumable": True, "httpStatus": 503},
-        [ONBOARD],
+        [ONBOARD], fault=True,
         known_divergence={"typescript": "retries 503 until the call deadline and returns `deadline` without the HTTP status; Go and Python return the 503 at once."},
     ),
     Scenario(
-        "live-unavailable", "Live provisioning not configured (cmd/local-registry today): 503 preserved after one create request.",
+        "live-unavailable", "Live provisioning not configured (503): status preserved after one create request.",
         (200, READY_ONBOARDING), (503, lambda _: error_body("LIVE_UNAVAILABLE")),
         {"ok": False, "resumable": True, "httpStatus": 503},
-        [ONBOARD, CREATE],
+        [ONBOARD, CREATE], fault=True,
         known_divergence={"typescript": "retries the create request on 503 until the call deadline and returns `deadline` without the HTTP status."},
     ),
 ]
@@ -281,37 +295,60 @@ def observed(outcome: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def check_scenario(scenario: Scenario, sdks: dict[str, list[str]]) -> tuple[list[str], dict[str, Any]]:
+def check_scenario(scenario: Scenario, sdks: dict[str, list[str]], registry_url: str | None) -> tuple[list[str], dict[str, Any]]:
+    """Run every SDK once. registry_url None (or a fault scenario) uses a fresh emulator per SDK."""
+    use_emulator = registry_url is None or scenario.fault
     failures: list[str] = []
     results: dict[str, Any] = {}
     wires: dict[str, list[dict[str, Any]]] = {}
     for sdk, command in sdks.items():
-        emulator = Emulator(scenario)
-        thread = threading.Thread(target=emulator.serve_forever, daemon=True)
-        thread.start()
-        try:
-            outcome = run_driver(command, emulator.url, scenario)
-        finally:
-            emulator.shutdown()
-            emulator.server_close()
+        if use_emulator:
+            outcome, wires[sdk] = run_emulated(command, scenario)
+        else:
+            # A real registry's requests cannot be observed; outcome checks and
+            # parity still apply, and the shared Idempotency-Key makes later
+            # SDKs replay the first SDK's creation.
+            outcome, wires[sdk] = run_driver(command, registry_url, scenario), None
         results[sdk] = outcome
-        wires[sdk] = emulator.requests
         got = observed(outcome)
         for k, want in scenario.expected.items():
+            if k == "domain" and not use_emulator:
+                continue
             if got.get(k) != want:
                 failures.append(f"{sdk}: {k}={got.get(k)!r}, want {want!r} ({outcome.get('error', {}).get('message', '')[:300]})")
-        seen = [(r["method"], r["path"]) for r in emulator.requests]
-        if scenario.requests is None and CREATE in seen:
-            failures.append(f"{sdk}: sent a create request; scenario requires no mutation")
-        elif scenario.requests is not None and seen != scenario.requests:
-            failures.append(f"{sdk}: requests {seen}, want {scenario.requests}")
-        for r in emulator.requests:
-            if r["authorization"] != f"Bearer {API_KEY}":
-                failures.append(f"{sdk}: {r['method']} {r['path']} sent Authorization {r['authorization']!r}")
-            if (r["method"], r["path"]) == CREATE:
-                failures.extend(f"{sdk}: {m}" for m in check_create_request(r))
+        if got.get("ok") and not got.get("domain"):
+            failures.append(f"{sdk}: create() succeeded without a domain")
+        if scenario.forbidden_category and got.get("category") == scenario.forbidden_category:
+            failures.append(f"{sdk}: category={got['category']!r} is ruled out for this scenario")
+        if wires[sdk] is not None:
+            failures.extend(f"{sdk}: {m}" for m in check_requests(scenario, wires[sdk]))
     failures.extend(parity(results, wires, "category" in scenario.expected))
     return failures, results
+
+
+def run_emulated(command: list[str], scenario: Scenario) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    emulator = Emulator(scenario)
+    threading.Thread(target=emulator.serve_forever, daemon=True).start()
+    try:
+        return run_driver(command, emulator.url, scenario), emulator.requests
+    finally:
+        emulator.shutdown()
+        emulator.server_close()
+
+
+def check_requests(scenario: Scenario, requests: list[dict[str, Any]]) -> list[str]:
+    problems = []
+    seen = [(r["method"], r["path"]) for r in requests]
+    if scenario.requests is None and CREATE in seen:
+        problems.append("sent a create request; scenario requires no mutation")
+    elif scenario.requests is not None and seen != scenario.requests:
+        problems.append(f"requests {seen}, want {scenario.requests}")
+    for r in requests:
+        if r["authorization"] != f"Bearer {API_KEY}":
+            problems.append(f"{r['method']} {r['path']} sent Authorization {r['authorization']!r}")
+        if (r["method"], r["path"]) == CREATE:
+            problems.extend(check_create_request(r))
+    return problems
 
 
 def check_create_request(request: dict[str, Any]) -> list[str]:
@@ -341,7 +378,7 @@ def comparable(outcome: dict[str, Any], with_category: bool) -> dict[str, Any]:
     return got
 
 
-def parity(results: dict[str, Any], wires: dict[str, list[dict[str, Any]]], with_category: bool) -> list[str]:
+def parity(results: dict[str, Any], wires: dict[str, list[dict[str, Any]] | None], with_category: bool) -> list[str]:
     """Every SDK must match the first one on outcome and on the request bodies it sent."""
     failures = []
     names = list(results)
@@ -351,19 +388,32 @@ def parity(results: dict[str, Any], wires: dict[str, list[dict[str, Any]]], with
         got = comparable(results[sdk], with_category)
         if got != want:
             failures.append(f"parity: {sdk} outcome {got} != {first} {want}")
-        bodies = [[r["body"] for r in wires[name] if (r["method"], r["path"]) == CREATE] for name in (sdk, first)]
+        bodies = [[r["body"] for r in wires[name] or [] if (r["method"], r["path"]) == CREATE] for name in (sdk, first)]
         if bodies[0] != bodies[1]:
             failures.append(f"parity: {sdk} create bodies {bodies[0]} != {first} {bodies[1]}")
     return failures
 
 
-def run_external(registry_url: str, sdks: dict[str, list[str]]) -> int:
-    results = {sdk: comparable(run_driver(command, registry_url), False) for sdk, command in sdks.items()}
-    print(json.dumps(results, indent=2))
-    first = next(iter(results.values()))
-    same = all(r == first for r in results.values())
-    print("parity: identical" if same else "parity: DIFFERENT")
-    return 0 if same else 1
+def wait_for_registry(url: str, seconds: float = 30) -> None:
+    """Fail clearly when the registry is down; a missing prerequisite never passes."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            with urllib.request.urlopen(f"{url}/health", timeout=2):
+                return
+        except OSError as error:
+            if time.monotonic() > deadline:
+                raise SystemExit(f"no registry at {url} ({error}); run `make local-registry` or pass --emulator") from None
+            time.sleep(1)
+
+
+def classify(failures: list[str], scenario: Scenario, sdks: dict[str, Any]) -> tuple[str, list[str], list[str]]:
+    """Return (result, known, unexpected). Only unexpected failures make the run fail."""
+    known = [f for f in failures if attributed_sdk(f) in scenario.known_divergence]
+    unexpected = [f for f in failures if f not in known]
+    resolved = [sdk for sdk in scenario.known_divergence if sdk in sdks and not any(attributed_sdk(f) == sdk for f in known)]
+    unexpected += [f"{sdk}: now matches; remove its known_divergence entry" for sdk in resolved]
+    return ("FAIL" if unexpected else "DIVERGES (known)" if known else "pass"), known, unexpected
 
 
 def revisions() -> str:
@@ -372,6 +422,8 @@ def revisions() -> str:
         rev = subprocess.run(["git", "-C", os.environ.get(var, "."), "rev-parse", "--short", "HEAD"],
                              text=True, capture_output=True).stdout.strip()
         found.append(f"{sdk} `{rev or 'unknown'}`")
+    # Set by `make hosted-create` from the local-registry image label.
+    found.append(f"local registry `{os.environ.get('DNSID_REGISTRY_REVISION', '')[:7] or 'unknown'}`")
     return ", ".join(found)
 
 
@@ -385,38 +437,37 @@ def report(lines: list[str], path: Path | None) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--registry-url", help="run against an external registry instead of the emulator")
+    parser.add_argument("--registry-url", default=DEFAULT_REGISTRY_URL, help="local registry for the registry scenarios")
+    parser.add_argument("--emulator", action="store_true", help="run every scenario against the built-in emulator")
     parser.add_argument("--sdk", action="append", choices=["go", "python", "typescript"], help="limit SDKs (repeatable)")
     parser.add_argument("--out", type=Path, help="append a Markdown summary to this file")
     args = parser.parse_args()
 
+    registry_url = None if args.emulator else args.registry_url.rstrip("/")
+    if registry_url:
+        wait_for_registry(registry_url)
     all_drivers = drivers()
     sdks = {k: all_drivers[k] for k in (args.sdk or all_drivers)}
     if "go" in sdks:
         build_go()
-    if args.registry_url:
-        return run_external(args.registry_url, sdks)
 
+    target = f"local registry `{registry_url}` (fault scenarios: emulator)" if registry_url else "emulator only"
     lines = ["", "## Hosted-flow parity: Known Foundry `create()`", "",
-             f"SDK revisions: {revisions()}. Emulated registry; see `docs/hosted-flow-tests.md`.", "",
-             "| Scenario | Result | Outcome (first SDK) | SDK categories |", "|---|---|---|---|"]
+             f"Revisions: {revisions()}. Registry: {target}. See `docs/hosted-flow-tests.md`.", "",
+             "| Scenario | Registry | Result | Outcome (first SDK) | SDK categories |", "|---|---|---|---|---|"]
     failed = 0
     details = []
     for scenario in SCENARIOS:
-        failures, results = check_scenario(scenario, sdks)
-        known = [f for f in failures if attributed_sdk(f) in scenario.known_divergence]
-        unexpected = [f for f in failures if f not in known]
-        resolved = [sdk for sdk in scenario.known_divergence if sdk in sdks and not any(attributed_sdk(f) == sdk for f in known)]
-        unexpected += [f"{sdk}: now matches; remove its known_divergence entry" for sdk in resolved]
+        failures, results = check_scenario(scenario, sdks, registry_url)
+        result, known, unexpected = classify(failures, scenario, sdks)
+        failed += result == "FAIL"
         details.extend(f"- `{scenario.name}` known divergence ({sdk}): {why}" for sdk, why in scenario.known_divergence.items())
         details.extend(f"- `{scenario.name}` (known): {f}" for f in known)
-        result = "FAIL" if unexpected else "DIVERGES (known)" if known else "pass"
-        failures = unexpected
-        failed += result == "FAIL"
-        details.extend(f"- `{scenario.name}`: {f}" for f in failures)
+        details.extend(f"- `{scenario.name}`: {f}" for f in unexpected)
         summary = json.dumps(observed(next(iter(results.values()))))
         categories = ", ".join(f"{sdk}={r.get('error', {}).get('category', '-')}" for sdk, r in results.items())
-        lines.append(f"| `{scenario.name}` | {result} | `{summary}` | {categories} |")
+        where = "emulator" if registry_url is None or scenario.fault else "local"
+        lines.append(f"| `{scenario.name}` | {where} | {result} | `{summary}` | {categories} |")
     if details:
         lines += ["", "### Details", "", *details]
     report(lines, args.out)

@@ -7,7 +7,7 @@ DNSID_PY_DIR ?= $(HOME)/dnsid-py
 DNSID_COOKBOOK_DIR ?= $(HOME)/dnsid-cookbook
 export DNSID_GO_DIR DNSID_TS_DIR DNSID_PY_DIR
 
-.PHONY: entity-naming setup run c2sp-matrix hosted-create clean ts-build shims/go/dnsid-shim .venv
+.PHONY: entity-naming setup run c2sp-matrix hosted-create local-registry clean ts-build shims/go/dnsid-shim .venv
 
 entity-naming:
 	python3 ci/test_entity_naming.py
@@ -38,11 +38,25 @@ c2sp-matrix: ts-build .venv
 	cd shims/go && rm -f go.work go.work.sum && go work init . "$(DNSID_GO_DIR)"
 	.venv/bin/python harness/c2sp_matrix.py
 
-# Hosted-flow parity: each SDK's configured create() against the registry
-# emulator. Appends its table to report.md. See docs/hosted-flow-tests.md.
+# Hosted-flow parity: each SDK's configured create() against cmd/local-registry
+# (start it with `make local-registry`). Appends its table to report.md.
+# HOSTED_CREATE_ARGS=--emulator runs without a local registry.
+# See docs/hosted-flow-tests.md.
+LOCAL_REGISTRY_IMAGE ?= ghcr.io/identity-digital/dnsid-local-registry:main
+LOCAL_REGISTRY_NAME ?= dnsid-hosted-create
+LOCAL_REGISTRY_PORT ?= 7755
+HOSTED_CREATE_ARGS ?=
+
+local-registry:
+	-docker rm -f $(LOCAL_REGISTRY_NAME) >/dev/null 2>&1
+	docker run -d --pull always --name $(LOCAL_REGISTRY_NAME) -p 127.0.0.1:$(LOCAL_REGISTRY_PORT):7755 "$(LOCAL_REGISTRY_IMAGE)" \
+		sh -c 'printf "zone: test\n" > /tmp/dnsid-local.yml && exec local-registry serve --config /tmp/dnsid-local.yml --state /tmp/state --listen 0.0.0.0:7755'
+
 hosted-create: ts-build .venv
 	cd shims/go && rm -f go.work go.work.sum && go work init . "$(DNSID_GO_DIR)"
-	.venv/bin/python harness/hosted_create.py --out report.md
+	DNSID_REGISTRY_REVISION="$$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' $(LOCAL_REGISTRY_NAME) 2>/dev/null)" \
+		.venv/bin/python harness/hosted_create.py --out report.md --registry-url http://127.0.0.1:$(LOCAL_REGISTRY_PORT) $(HOSTED_CREATE_ARGS)
 
 clean:
+	-docker rm -f $(LOCAL_REGISTRY_NAME) >/dev/null 2>&1
 	rm -rf .venv shims/go/dnsid-shim shims/go/foundrycreate-bin shims/go/go.work shims/go/go.work.sum report.md
