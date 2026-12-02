@@ -23,8 +23,6 @@ from pathlib import Path
 import yaml
 
 from py_adapter import PyAdapter
-from registry_adapters import run_registry
-from registry_vectors import CAPABILITY as REGISTRY_CAPABILITY
 from semantic_vectors import load_semantic_suites
 from negotiated_vectors import CAPABILITY as NEGOTIATED_CAPABILITY
 from negotiated_vectors import check_prepare_output, check_sign_output, load_negotiated_suite
@@ -103,24 +101,6 @@ class SubprocessAdapter:
                 for i, result in zip(indices, native):
                     results[i] = result
         return results
-
-
-def run_adapter(adapter, requests: list[dict]) -> list[dict]:
-    """Keep management bridges separate from the ordinary wire shims."""
-    management = [i for i, request in enumerate(requests) if request["op"] == "registry_management"]
-    if not management:
-        return adapter.run(requests)
-    ordinary = [i for i, request in enumerate(requests) if request["op"] != "registry_management"]
-    results = [None] * len(requests)
-    for indices, values in (
-        (ordinary, adapter.run([requests[i] for i in ordinary]) if ordinary else []),
-        (management, run_registry(adapter.name, [requests[i] for i in management])),
-    ):
-        if len(indices) != len(values):
-            raise RuntimeError(f"{adapter.name} adapter returned the wrong number of results")
-        for i, value in zip(indices, values, strict=True):
-            results[i] = value
-    return results
 
 
 def build_adapters(only: set[str]) -> dict:
@@ -228,7 +208,7 @@ def evaluate_result(case: dict, sdk: str, actual: dict) -> tuple:
         "message": "SDK has signing/directory serving only",
     }:
         return ("MISSING", [], actual["message"], actual)
-    if actual.get("error") == "CapabilityMissing" and actual.get("capability") in {NEGOTIATED_CAPABILITY, REGISTRY_CAPABILITY, "c2sp_migration_recursion"}:
+    if actual.get("error") == "CapabilityMissing" and actual.get("capability") in {NEGOTIATED_CAPABILITY, "c2sp_migration_recursion"}:
         return ("MISSING", [], actual.get("message"), actual)
     problems = compare(expected, actual)
     # A finite parser budget may reject evidence; it must not ignore it.
@@ -291,7 +271,7 @@ def run(args) -> int:
         raise ValueError("duplicate case ids across fixture suites")
     requests = [{"op": c["op"], **(c.get("input") or {})} for c in all_cases]
     started = int(time.time())
-    results = {name: run_adapter(adapters[name], requests) for name in sdk_names}
+    results = {name: adapters[name].run(requests) for name in sdk_names}
     finished = int(time.time())
     for name in sdk_names:
         if len(results[name]) != len(requests):
@@ -363,8 +343,8 @@ def render_report(sdk_names, suites, rows) -> str:
     lines.append("`PASS` = matched expected behavior. `REJ` = record version not supported by this SDK;")
     lines.append("the SDK correctly rejected it as unsupported (fail-closed). `XFAIL` = known bug, the")
     lines.append("fixture encodes the spec-correct behavior and the SDK is known not to meet it yet.")
-    lines.append("`FAIL` = unexpected mismatch, see details. `MISSING` = a required native API is unavailable")
-    lines.append("(WBA, negotiated responses, recursive migration, or registry management);")
+    lines.append("`FAIL` = unexpected mismatch, see details. `MISSING` = no integrated WBA verifier,")
+    lines.append("negotiated response API or built-in recursive migration verification;")
     lines.append("the case did not execute and is not compliant. Missing capabilities do not fail the run.")
     lines.append("")
 
@@ -392,7 +372,7 @@ def render_report(sdk_names, suites, rows) -> str:
             lines.append(f"### `{case['id']}` — {n}")
             lines.append("")
             lines.append(f"- {case['description']} ({case.get('spec_ref', 'no spec ref')})")
-            case_input = case.get("display_input", case.get("input")) or {}
+            case_input = case.get("input") or {}
             display_input = case_input.get("raw") or case_input.get("name") or json.dumps(case_input)
             lines.append(f"- input: `{display_input}`")
             for p in problems:
@@ -403,7 +383,6 @@ def render_report(sdk_names, suites, rows) -> str:
         lines.extend(["## Missing capabilities", "", "WBA request/directory verification is not shipped in the tested signing-only bindings.",
                       "Negotiated response vectors report MISSING for SDKs without the negotiated response APIs.",
                       "Migration-chain vectors report MISSING for SDKs whose reader cannot verify prior logs itself.",
-                      "Registry-management vectors report MISSING when the required management APIs are unavailable.",
                       "Positive and negative verifier vectors remain unexecuted. Integrate native verifier adapters",
                       "when each SDK ships verification; these results are not end-to-end WBA conformance.", ""])
 
