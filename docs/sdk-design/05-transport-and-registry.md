@@ -940,11 +940,22 @@ The `v2` adapter maps each submission answer to the common result. A matching
 | 2xx with a missing or different `entry_hash`, or another `state` | `indeterminate` |
 | 409 `submission_busy`, 5xx, timeout, or lost response | `indeterminate`; retry the identical bytes |
 | 409 `wrong_state` | `indeterminate`: the bytes can already be in the log behind a later entry |
-| 422 `invalid_entry`, `preparation_mismatch`, or `signature_invalid` | `rejected` for these bytes |
+| 422 `invalid_entry`, `preparation_mismatch`, or `signature_invalid` | `rejected` for these bytes, after the stream check below |
 
 To follow `submitting` or `indeterminate`, send the identical bytes again; the
-server answers from its journal or the log and never adds a second entry. If the
-answer stays `wrong_state`, search the saved stream's verified lifecycle history
-for the exact bytes. Found bytes are `accepted` at that index. Bytes not found
-leave the operation unresolved: keep the bytes and signing paused, and do not
-prepare a new event without an explicit recovery decision.
+server answers from its journal or the log and never adds a second entry.
+
+The server checks a resend against the current registration of the name. Before
+acting on `wrong_state` or a 422, read the registration:
+
+- A different `stream_id` means the name was registered again. The 422 or 409
+  says nothing about the saved bytes; resolve them from the saved stream as below.
+- The saved `stream_id` with `cancelled` true means the ISSUANCE was never
+  submitted. The operation is terminal.
+- Otherwise a 422 is `rejected`, and `wrong_state` is resolved from the saved
+  stream.
+
+To resolve from the saved stream, search its verified lifecycle history for the
+exact bytes. Found bytes are `accepted` at that index. Bytes not found leave the
+operation unresolved: keep the bytes and signing paused, and do not prepare a new
+event without an explicit recovery decision.
