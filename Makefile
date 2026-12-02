@@ -7,7 +7,7 @@ DNSID_PY_DIR ?= $(HOME)/dnsid-py
 DNSID_COOKBOOK_DIR ?= $(HOME)/dnsid-cookbook
 export DNSID_GO_DIR DNSID_TS_DIR DNSID_PY_DIR
 
-.PHONY: entity-naming setup run c2sp-matrix clean ts-build shims/go/dnsid-shim .venv
+.PHONY: entity-naming setup run c2sp-matrix hosted-create clean ts-build shims/go/dnsid-shim .venv
 
 entity-naming:
 	python3 ci/test_entity_naming.py
@@ -38,5 +38,11 @@ c2sp-matrix: ts-build .venv
 	cd shims/go && rm -f go.work go.work.sum && go work init . "$(DNSID_GO_DIR)"
 	.venv/bin/python harness/c2sp_matrix.py
 
+# Hosted-flow parity: each SDK's configured create() against the registry
+# emulator. Appends its table to report.md. See docs/hosted-flow-tests.md.
+hosted-create: ts-build .venv
+	cd shims/go && rm -f go.work go.work.sum && go work init . "$(DNSID_GO_DIR)"
+	.venv/bin/python harness/hosted_create.py --out report.md
+
 clean:
-	rm -rf .venv shims/go/dnsid-shim shims/go/go.work shims/go/go.work.sum report.md
+	rm -rf .venv shims/go/dnsid-shim shims/go/foundrycreate-bin shims/go/go.work shims/go/go.work.sum report.md

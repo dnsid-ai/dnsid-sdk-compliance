@@ -84,9 +84,9 @@ jobs:
             DNSID_PY_DIR="$GITHUB_WORKSPACE/sdks/dnsid-py" \
             DNSID_COOKBOOK_DIR="$GITHUB_WORKSPACE/sdks/dnsid-cookbook"
 
-      - name: Run compliance suite and C2SP matrix
+      - name: Run compliance suite, C2SP matrix, and hosted create() parity
         run: |
-          make run c2sp-matrix \
+          make run c2sp-matrix hosted-create \
             DNSID_GO_DIR="$GITHUB_WORKSPACE/sdks/dnsid-go" \
             DNSID_TS_DIR="$GITHUB_WORKSPACE/sdks/dnsid-ts" \
             DNSID_PY_DIR="$GITHUB_WORKSPACE/sdks/dnsid-py"
