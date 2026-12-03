@@ -102,13 +102,14 @@ profiles, not DNSid protocol versions.
 | `RegistryConfig.api` | Prefix | Server |
 |---|---|---|
 | `v1` (default) | `/api/v1` | Identity Digital DNSid API, including `dnsid local` |
-| `v2` | `/v2` | [Open DNSid Server](https://github.com/dnsid-ai/server), contract `0.4.0` |
+| `v2` | `/v2` | [Open DNSid Server](https://github.com/dnsid-ai/server), contract `0.3.0` |
 
 An unknown value is an `ArgumentError`. `v2` requires an explicit `registryUrl`.
 The SDK never probes routes or falls back to the other API. The selection does not
 change verification, trust, public URLs, or OIDC issuers. The `v2` adapter
 implements the contract version the server reports as `info.version`; SDKs state
-that version in their compatibility documentation.
+that version in their compatibility documentation. From `0.3.0` on, the server
+changes `info.version` with every contract change.
 
 Each API has one adapter behind the common `RegistryClient` operations and
 result types. The adapter owns routes, wire names, and outcome mapping.
