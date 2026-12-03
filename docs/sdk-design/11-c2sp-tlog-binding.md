@@ -1327,7 +1327,11 @@ freshness policy used by fresh complete logged-state and non-revocation checks.
 When it is absent, historical inclusion, bilateral binding, and operational
 continuity may still be verified, but `VerifyNonRevocation` and any operation
 requiring fresh logged-state evidence fail closed. C2SP policy files do not set
-this application-local freshness decision.
+this application-local freshness decision. A reader MAY answer `VerifyNonRevocation`
+from the complete lifecycle snapshot it already verified for binding and
+continuity while that snapshot's checkpoint is within `checkpointMaxAge` and any
+bundle validity; otherwise it MUST acquire new evidence. A second fetch adds no
+freshness guarantee beyond `checkpointMaxAge`.
 
 The factory registers the parsed policy and built-in complete scanner and
 defaults to a process-lifetime in-memory trusted-checkpoint store when no store
