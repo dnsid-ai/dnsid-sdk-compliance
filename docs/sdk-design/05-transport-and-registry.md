@@ -102,13 +102,13 @@ profiles, not DNSid protocol versions.
 | `RegistryConfig.api` | Prefix | Server |
 |---|---|---|
 | `v1` (default) | `/api/v1` | Identity Digital DNSid API, including `dnsid local` |
-| `v2` | `/v2` | [Open DNSid Server](https://github.com/dnsid-ai/server), reviewed at commit `55f58b9` |
+| `v2` | `/v2` | [Open DNSid Server](https://github.com/dnsid-ai/server), contract `0.4.0` |
 
 An unknown value is an `ArgumentError`. `v2` requires an explicit `registryUrl`.
 The SDK never probes routes or falls back to the other API. The selection does not
-change verification, trust, public URLs, or OIDC issuers. The open server has
-reported `info.version` `0.3.0` for more than one incompatible contract, so SDKs
-record the server commit they tested.
+change verification, trust, public URLs, or OIDC issuers. The `v2` adapter
+implements the contract version the server reports as `info.version`; SDKs state
+that version in their compatibility documentation.
 
 Each API has one adapter behind the common `RegistryClient` operations and
 result types. The adapter owns routes, wire names, and outcome mapping.
@@ -134,7 +134,7 @@ modules use this same error type.
 | Topic | `v2` rule |
 |---|---|
 | Creation | Send `fqdn` (optional), `display_name`, `public_key` (required), and `capabilities_url`. Reject GI/root/zone/tier/environment selectors, metadata, `managed=false`, and an idempotency key locally. The server refuses any other body member, and any undeclared query parameter on every route, with 400 `bad_request`. There is no keyed replay: a lost creation response is unresolved, and the SDK does not create again automatically. |
-| Result mapping | `id` is `stream_id`; `domain` is `fqdn`. `publicationConfig` comes from `record`: `v`, `gi`, `ku`, `ek`, `lr`, `su`, and `cu`; there is no `ka`. `publicationAuthority` is `registry`. `registryStatus` is `state`; `ACTIVE` is ready, and `REVOKED` and `RETIRED` are terminal. `dnsPublished` is true when `dns` is `published`. `protocolStatus` comes from `state`, `last_transition_at`, and `revocation_reason`; a `cancelled` agent has no reason, so it has no `protocolStatus`. |
+| Result mapping | `id` is `stream_id`; `domain` is `fqdn`. `publicationConfig` comes from `record`: `v`, `gi`, `ku`, `ek`, `lr`, `su`, and `cu`; there is no `ka`. The SDK uses these URLs as given and never builds a key, status, or log URL from the server's path layout. `publicationAuthority` is `registry`. `registryStatus` is `state`; `ACTIVE` is ready, and `REVOKED` and `RETIRED` are terminal. `dnsPublished` is true when `dns` is `published`. `protocolStatus` comes from `state`, `last_transition_at`, and `revocation_reason`; a `cancelled` agent has no reason, so it has no `protocolStatus`. |
 | Name reuse | The server reuses a name after its agent ends, with a new `stream_id`. A read that returns a different `stream_id` from the saved one is a replacement, not this registration. |
 | Preparation | No `Idempotency-Key`. Issuance preparation returns the same bytes until the ISSUANCE is logged. Rotation preparation reserves nothing; the server checks the predecessor when it admits the signed bytes. |
 | Submission | No `Idempotency-Key`; the server deduplicates exact bytes. Outcomes map as in [`v2` Submission Outcomes](#v2-submission-outcomes). |
