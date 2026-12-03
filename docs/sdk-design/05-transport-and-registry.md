@@ -146,8 +146,9 @@ generation; Foundry and other modules use this same error type.
 
 Every `RegistryClient`, including an injected or wrapped one, reports its
 `registryUrl` and `api`. Saved registrations and managed operations store them,
-and resume refuses a record that lacks them or a client with another URL or API
-before any request.
+and resume refuses a record that lacks `registryUrl` or a client with another URL
+or API before any request. A record without `api` predates `v2` support and
+resumes as `v1`; `v2` records always store `api`.
 
 ### Unified Registration
 
