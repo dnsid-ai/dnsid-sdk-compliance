@@ -4,3 +4,4 @@ report*.md
 shims/go/dnsid-shim
 shims/go/go.work
 shims/go/go.work.sum
+shims/go/foundrycreate-bin
