@@ -1568,7 +1568,9 @@ Its state handling is:
 
 - prepared, submitting, or indeterminate: ensure signing is paused and submit
   the exact bytes again through `SubmitPreparedEvent`: on `v1`, with the same
-  idempotency key; on `v2`, the adapter first follows the registration as in
+  idempotency key; on `v2`, with a
+  [`SubmissionSearch`](05-transport-and-registry.md#submissionsearch) for the
+  saved log reference, and the adapter first follows the registration as in
   [05's `v2` Submission Outcomes](05-transport-and-registry.md#v2-submission-outcomes)
   and resends only bytes the server did not take;
 - accepted but not activated: do not create a new event; reconcile activation and

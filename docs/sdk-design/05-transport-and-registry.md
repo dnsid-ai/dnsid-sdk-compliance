@@ -577,9 +577,7 @@ RegistryClient.SubmitPreparedEvent(domain: string, entryBytes: bytes,
   // application/json request body and idempotencyKey as the Idempotency-Key header.
   // Submits the exact complete canonical bytes. A timeout or indeterminate result
   // is retried with the same bytes and idempotency key.
-  // v1 ignores search. On v2, search looks for entryBytes in the verified
-  // lifecycle history of the saved stream (the stream of the identity's saved
-  // lr) and returns the accepted index or none; see v2 Submission Outcomes.
+  // v1 ignores search. On v2, see SubmissionSearch and v2 Submission Outcomes.
   // A non-2xx response is normalized to a typed indeterminate/rejected
   // SubmissionResult or raises RegistrySubmissionError after preserving the
   // registry error code and retry classification. It is not reduced to a generic
@@ -989,6 +987,23 @@ when the bytes are not found, the result stays `indeterminate`: keep the bytes
 and signing paused, and do not resubmit or prepare a new event. Leaving this
 state is an application or operator decision outside the SDK, such as
 revocation and reissuance.
+
+#### SubmissionSearch
+
+```
+SubmissionSearch(entryBytes: bytes) -> SubmissionResult?
+```
+
+Searches the verified lifecycle history of the saved stream, the stream of the
+identity's saved `lr`, for an entry whose exact bytes equal `entryBytes`. It
+returns an `accepted` result with the entry's hash, index, and final reference,
+or none when the verified history has no such entry. A read or verification
+failure raises; the adapter then returns `indeterminate` with that failure as
+its cause. The SDK builds the search from the bound log binding's verified
+stream read for the saved `lr` (for c2sp-tlog,
+[`LoadStream`](11-c2sp-tlog-binding.md#read-surface)), never from the registry's answers, and
+passes it on every `v2` `SubmitPreparedEvent` call in issuance and rotation,
+including recovery.
 
 #### UnsupportedRegistry
 

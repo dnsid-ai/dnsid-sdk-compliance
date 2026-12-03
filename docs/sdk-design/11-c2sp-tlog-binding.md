@@ -552,8 +552,10 @@ PrepareKeyRotation(domain, previousKeyId, newPublicKey, idempotencyKey) -> Prepa
 SubmitPreparedEvent(domain, entryBytes, idempotencyKey, search?) -> SubmissionResult
 ```
 
-On `v2` the idempotency key is not sent, and `search` resolves bytes from the
-saved stream ([05](05-transport-and-registry.md#v2-submission-outcomes)).
+On `v2` the idempotency key is not sent. The SDK passes a
+[`SubmissionSearch`](05-transport-and-registry.md#submissionsearch) built from
+[`LoadStream`](#read-surface) for the identity's saved `lr` on every issuance and rotation
+submission; the adapter uses it to resolve bytes from the saved stream.
 
 The common registry client does not expose prepared `REVOCATION` or
 `RETIREMENT`: a managed registry owns those status transitions, entity
