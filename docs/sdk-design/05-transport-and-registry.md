@@ -135,11 +135,11 @@ modules use this same error type.
 | Topic | `v2` rule |
 |---|---|
 | Creation | Send `fqdn` (optional), `display_name`, `public_key` (required), and `capabilities_url`. Reject GI/root/zone/tier/environment selectors, metadata, and an idempotency key locally. `managed` is not sent; every `v2` registration is registry-managed, as `publicationAuthority` reports. The server refuses any other body member, and any undeclared query parameter on every route, with 400 `bad_request`. There is no keyed replay: a lost creation response is unresolved, and the SDK does not create again automatically. |
-| Result mapping | `id` is `stream_id`; `domain` is `fqdn`. `publicationConfig` comes from `record`: `v`, `gi`, `ku`, `ek`, `lr`, `su`, and `cu`; there is no `ka`. The SDK uses these URLs as given and never builds a key, status, or log URL from the server's path layout. `publicationAuthority` is `registry`. `registryStatus` is `state`; `ACTIVE` is ready, and `REVOKED` and `RETIRED` are terminal. `dnsPublished` is true when `dns` is `published`. `protocolStatus` comes from `state`, `last_transition_at`, and `revocation_reason`; a `cancelled` agent has no reason, so it has no `protocolStatus`. |
+| Result mapping | `id` is `stream_id`; `domain` is `fqdn`. `publicationConfig` comes from `record`: `v`, `gi`, `ku`, `ek`, `lr`, `su`, and `cu`; there is no `ka`. The SDK uses these URLs as given and never builds a key, status, or log URL from the server's path layout. `publicationAuthority` is `registry`. `registryStatus` is `state`; `ACTIVE` is ready, and `REVOKED` and `RETIRED` are terminal. `dnsPublished` is true when `dns` is `published`. `protocolStatus` comes from `state`, `last_transition_at`, and `revocation_reason`. |
 | Name reuse | The server reuses a name after its agent ends, with a new `stream_id`. A read that returns a different `stream_id` from the saved one is a replacement, not this registration. |
 | Preparation | No `Idempotency-Key`. Issuance preparation returns the same bytes until the ISSUANCE is logged. Rotation preparation reserves nothing; the server checks the predecessor when it admits the signed bytes. |
 | Submission | No `Idempotency-Key`; the server deduplicates exact bytes. Outcomes map as in [`v2` Submission Outcomes](#v2-submission-outcomes). |
-| Lifecycle | Always send `stream_id` from the saved registration, so a retry cannot end a replacement. `reason` uses the specification's codes. Cancel applies only before the ISSUANCE is submitted. On 409 `wrong_state`, read the registration: another `stream_id` means the name was replaced. |
+| Lifecycle | Always send `stream_id` from the saved registration, so a retry cannot end a replacement. `reason` uses the specification's codes. Cancel applies only before the ISSUANCE is submitted, and deletes the registration; a retried cancel that answers 404 is done. A revoke before the ISSUANCE is submitted is 409 `wrong_state`; cancel instead. On 409 `wrong_state`, read the registration: another `stream_id` means the name was replaced. |
 | Errors | Every error is `{error, message}`; `error` is the code. `submission_busy` is 503 on every write route. A write can be applied after its connection drops at the server's write timeout, so read the registration before acting on a lost answer. |
 | Authorization | Bearer token; anonymous access only for an explicitly configured loopback server. |
 | OIDC | The server has no issuer. |
@@ -952,8 +952,8 @@ apply the first rule that matches:
 
 1. A different `stream_id`: the name was registered again. Resolve the saved
    bytes from the saved stream. A 422 for them is not a rejection.
-2. `cancelled` is true: the ISSUANCE was never submitted. The operation is
-   terminal.
+2. The read is 404: the registration was cancelled before its ISSUANCE was
+   submitted. The operation is terminal.
 3. The saved `entry_hash` is in `pending_entries`: still `submitting`.
 4. `chain_head.entry_hash` is the saved hash: `accepted` at `chain_head.index`
    and `chain_head.event_ref`.
