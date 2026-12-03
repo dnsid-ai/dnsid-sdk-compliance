@@ -102,7 +102,7 @@ profiles, not DNSid protocol versions.
 | `RegistryConfig.api` | Prefix | Server |
 |---|---|---|
 | `v1` (default) | `/api/v1` | Identity Digital DNSid API, including `dnsid local` |
-| `v2` | `/v2` | [Open DNSid Server](https://github.com/dnsid-ai/server), reviewed at commit `5f33b52` |
+| `v2` | `/v2` | [Open DNSid Server](https://github.com/dnsid-ai/server), reviewed at commit `55f58b9` |
 
 An unknown value is an `ArgumentError`. `v2` requires an explicit `registryUrl`.
 The SDK never probes routes or falls back to the other API. The selection does not
@@ -133,13 +133,13 @@ modules use this same error type.
 
 | Topic | `v2` rule |
 |---|---|
-| Creation | Send `fqdn` (optional), `display_name`, `public_key` (required), and `capabilities_url`. Reject GI/root/zone/tier/environment selectors, metadata, `managed=false`, and an idempotency key locally. There is no keyed replay: a lost creation response is unresolved, and the SDK does not create again automatically. |
-| Result mapping | `id` is `stream_id`; `domain` is `fqdn`. `publicationConfig` comes from `record`: `v`, `gi`, `ku`, `ek`, `lr`, `su`, and `cu`; there is no `ka`. `publicationAuthority` is `registry`. `registryStatus` is `state`; `ACTIVE` is ready, and `REVOKED` and `RETIRED` are terminal. `dnsPublished` is `dns_published`. `protocolStatus` comes from `state`, `last_transition_at`, and `revocation_reason`; a `cancelled` agent has no reason, so it has no `protocolStatus`. |
+| Creation | Send `fqdn` (optional), `display_name`, `public_key` (required), and `capabilities_url`. Reject GI/root/zone/tier/environment selectors, metadata, `managed=false`, and an idempotency key locally. The server refuses any other body member, and any undeclared query parameter on every route, with 400 `bad_request`. There is no keyed replay: a lost creation response is unresolved, and the SDK does not create again automatically. |
+| Result mapping | `id` is `stream_id`; `domain` is `fqdn`. `publicationConfig` comes from `record`: `v`, `gi`, `ku`, `ek`, `lr`, `su`, and `cu`; there is no `ka`. `publicationAuthority` is `registry`. `registryStatus` is `state`; `ACTIVE` is ready, and `REVOKED` and `RETIRED` are terminal. `dnsPublished` is true when `dns` is `published`. `protocolStatus` comes from `state`, `last_transition_at`, and `revocation_reason`; a `cancelled` agent has no reason, so it has no `protocolStatus`. |
 | Name reuse | The server reuses a name after its agent ends, with a new `stream_id`. A read that returns a different `stream_id` from the saved one is a replacement, not this registration. |
 | Preparation | No `Idempotency-Key`. Issuance preparation returns the same bytes until the ISSUANCE is logged. Rotation preparation reserves nothing; the server checks the predecessor when it admits the signed bytes. |
 | Submission | No `Idempotency-Key`; the server deduplicates exact bytes. Outcomes map as in [`v2` Submission Outcomes](#v2-submission-outcomes). |
 | Lifecycle | Always send `stream_id` from the saved registration, so a retry cannot end a replacement. `reason` uses the specification's codes. Cancel applies only before the ISSUANCE is submitted. On 409 `wrong_state`, read the registration: another `stream_id` means the name was replaced. |
-| Errors | Every error is `{error, message}`; `error` is the code. |
+| Errors | Every error is `{error, message}`; `error` is the code. `submission_busy` is 503 on every write route. A write can be applied after its connection drops at the server's write timeout, so read the registration before acting on a lost answer. |
 | Authorization | Bearer token; anonymous access only for an explicitly configured loopback server. |
 | OIDC | The server has no issuer. |
 
@@ -935,25 +935,26 @@ The `v2` adapter maps each submission answer to the common result. A matching
 
 | `v2` answer | Common result |
 |---|---|
-| 200 `logged`, matching `entry_hash` | `accepted`, with `index`, `lr` as the final reference, and `key_id` for a rotation |
+| 200 `logged`, matching `entry_hash` | `accepted`, with `index`, `event_ref` as the final reference, and `key_id` for a rotation |
 | 202 `queued`, matching `entry_hash` | `submitting`: the server holds the bytes and appends them itself |
 | 2xx with a missing or different `entry_hash`, or another `state` | `indeterminate` |
-| 409 `submission_busy`, 5xx, timeout, or lost response | `indeterminate`; retry the identical bytes |
+| 503 `submission_busy` or `tlog_unavailable`, other 5xx, timeout, or lost response | `indeterminate` |
 | 409 `wrong_state` | `indeterminate`: the bytes can already be in the log behind a later entry |
-| 422 `invalid_entry`, `preparation_mismatch`, or `signature_invalid` | `rejected` for these bytes, after the stream check below |
+| 422 `invalid_entry`, `preparation_mismatch`, or `signature_invalid` | `rejected` for these bytes, if the registration still has the saved `stream_id` |
 
-To follow `submitting` or `indeterminate`, send the identical bytes again; the
-server answers from its journal or the log and never adds a second entry.
+To follow `submitting` or `indeterminate`, read the registration, as the server
+asks clients to do instead of resubmitting, and apply the first rule that matches:
 
-The server checks a resend against the current registration of the name. Before
-acting on `wrong_state` or a 422, read the registration:
-
-- A different `stream_id` means the name was registered again. The 422 or 409
-  says nothing about the saved bytes; resolve them from the saved stream as below.
-- The saved `stream_id` with `cancelled` true means the ISSUANCE was never
-  submitted. The operation is terminal.
-- Otherwise a 422 is `rejected`, and `wrong_state` is resolved from the saved
-  stream.
+1. A different `stream_id`: the name was registered again. Resolve the saved
+   bytes from the saved stream. A 422 for them is not a rejection.
+2. `cancelled` is true: the ISSUANCE was never submitted. The operation is
+   terminal.
+3. The saved `entry_hash` is in `pending_entries`: still `submitting`.
+4. `chain_head.entry_hash` is the saved hash: `accepted` at `chain_head.index`
+   and `chain_head.event_ref`.
+5. `chain_head` or a pending entry has a `seq` at or after the saved entry's:
+   resolve the saved bytes from the saved stream.
+6. Otherwise the server did not take the bytes: send the identical bytes again.
 
 To resolve from the saved stream, search its verified lifecycle history for the
 exact bytes. Found bytes are `accepted` at that index. Bytes not found leave the
