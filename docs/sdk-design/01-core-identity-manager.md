@@ -1028,13 +1028,13 @@ Superseded keys are not retained on live endpoints; historical verification uses
 public key material recorded in the lifecycle log.
 
 Keys progress through three local management states. During operational rotation,
-the new public key is published before the event append while its private key
-remains locally pending for application signing; application signing pauses until
-publication and append converge.
+the new public key can be published before or after the event append, as the
+registry orders them, while its private key remains locally pending for application
+signing; application signing pauses until publication and append converge.
 
 | State | Description | In draft 01 live JWKS? | Used for signing? |
 |-------|-------------|----------------------|-------------------|
-| Pending | Generated but not yet promoted locally | Only during the bounded publish-before-append rotation window | Binding-owned proof via `SignKey` only |
+| Pending | Generated but not yet promoted locally | Only during the bounded rotation window, while publication and append converge | Binding-owned proof via `SignKey` only |
 | Active | Current application signing key for this provider | Yes, except while the pending successor is published during rotation | Yes, except while rotation is reconciling |
 | Superseded | Rotated out; retained only in log/archive/KMS for audit | No | No |
 
@@ -1496,13 +1496,16 @@ support before generation. Verify that the generated key uses the selected
 algorithm before preparing or submitting the event. Configuration changes alone
 do not rotate or replace the active signer.
 
-Publication of the new live key precedes the immutable `KEY_ROTATION` append,
-as required by draft 01. These are not an atomic distributed transaction, so
-implementations expose a durable, server-reconciled operation rather than
-claiming one-shot atomicity. During the bounded publication-to-append interval,
-continuity verification fails closed. Runtimes MUST prevent new application
-signatures from the time the recoverable rotation is first persisted until local
-activation is durably complete.
+Draft 01 lists publication of the new live key before the immutable
+`KEY_ROTATION` append, but states no normative order between them, so a
+registry may do them in either order. Steps 12 and 13 show the `v1` order. The
+`v2` server appends first and switches `ku` when it records the append, so with
+`v2` step 13 precedes step 12; step 15 still runs after both.
+These are not an atomic distributed transaction, so implementations expose a
+durable, server-reconciled operation rather than claiming one-shot atomicity.
+While publication leads the append, continuity verification fails closed.
+Runtimes MUST prevent new application signatures from the time the recoverable
+rotation is first persisted until local activation is durably complete.
 
 After activation, a counterparty still caching the previous `ku` may reject
 new-key application signatures until its identity evidence expires or is
@@ -1535,9 +1538,9 @@ The durable state MUST contain enough information to validate and resume the
 same operation after process restart: normalized domain, exact log reference,
 previous/new provider references and key bindings (IDs/thumbprints or equivalent),
 exact completed entry bytes and their SHA-256 hash (stored or recomputable and
-checked), idempotency key, latest structured submission result, whether local
-activation completed, and whether application signing is paused. The pending
-private key remains in the target `KeyProvider` and MUST be recoverable by its
+checked), idempotency key, registry URL and API, latest structured submission
+result, whether local activation completed, and whether application signing is
+paused. The pending private key remains in the target `KeyProvider` and MUST be recoverable by its
 recorded reference. Recover both providers from saved references, not changed
 deployment settings. Resolvers MUST reopen the provider state identified by each
 saved reference; unrelated or newly created provider state is not recovery.
@@ -1563,8 +1566,13 @@ that is still listed but unavailable is not completed supersession; recovery MUS
 fail closed.
 Its state handling is:
 
-- prepared, submitting, or indeterminate: ensure signing is paused and retry the
-  exact bytes with the same idempotency key;
+- prepared, submitting, or indeterminate: ensure signing is paused and submit
+  the exact bytes again through `SubmitPreparedEvent`: on `v1`, with the same
+  idempotency key; on `v2`, with a
+  [`SubmissionSearch`](05-transport-and-registry.md#submissionsearch) for the
+  saved log reference, and the adapter first follows the registration as in
+  [05's `v2` Submission Outcomes](05-transport-and-registry.md#v2-submission-outcomes)
+  and resends only bytes the server did not take;
 - accepted but not activated: do not create a new event; reconcile activation and
   supersession idempotently from the accepted record;
 - activated but still paused: restore application signing to the saved active

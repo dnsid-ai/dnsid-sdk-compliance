@@ -532,6 +532,14 @@ state as defined by the core
 Loss or suspected compromise of the previous key uses revocation and reissuance,
 never an administrative signature substitute.
 
+The issuance and rotation flows above describe the `v1` management API. With
+`v2` ([05](05-transport-and-registry.md#management-apis)), preparation sends no
+idempotency key and reserves nothing; the server checks the predecessor and keys
+when it admits the signed bytes. Submission answers 202 `queued` before the
+append, and the server appends a `KEY_ROTATION` before it switches `ku` (step 9
+before step 8). Step 10 does not change. A stateless preparation does not permit
+a new preparation while earlier bytes may have been submitted.
+
 ## Submission and Idempotency
 
 C2SP standardizes verification resources, not DNSid event submission. A
@@ -541,17 +549,23 @@ or another operator client, but its SDK contract is typed and explicit:
 ```
 PrepareIssuance(domain, idempotencyKey) -> PreparedRegistryEvent
 PrepareKeyRotation(domain, previousKeyId, newPublicKey, idempotencyKey) -> PreparedRegistryEvent
-SubmitPreparedEvent(domain, entryBytes, idempotencyKey) -> SubmissionResult
+SubmitPreparedEvent(domain, entryBytes, idempotencyKey, search?) -> SubmissionResult
 ```
+
+On `v2` the idempotency key is not sent. The SDK passes a
+[`SubmissionSearch`](05-transport-and-registry.md#submissionsearch) built from
+[`LoadStream`](#read-surface) for the identity's saved `lr` on every issuance and rotation
+submission; the adapter uses it to resolve bytes from the saved stream.
 
 The common registry client does not expose prepared `REVOCATION` or
 `RETIREMENT`: a managed registry owns those status transitions, entity
 signatures, and append retries, and the SDK invokes its lifecycle mutation
 instead. Operator-specific clients may expose prepared later-event APIs when a
 client-held entity key makes split signing necessary, but those APIs are not
-part of the portable `RegistryClient` contract. Every event after genesis still
-uses an authoritative predecessor reservation and exact-byte submission
-contract.
+part of the portable `RegistryClient` contract. On `v1`, every event after
+genesis still uses an authoritative predecessor reservation; on `v2`, the server
+checks the predecessor when it admits the signed bytes. Both use the exact-byte
+submission contract.
 
 `PreparedRegistryEvent` is the untrusted transport container defined by the
 registry design: exact `entryBytes`. The SDK passes them to `ParsePreparedEvent`
@@ -578,7 +592,7 @@ The service authenticates and authorizes preparation and submission. Submission
 accepts already prepared canonical entry bytes and MUST NOT add, remove, or
 rewrite signed fields.
 
-The idempotency mapping is durable:
+On `v1`, the idempotency mapping is durable (`v2` deduplicates exact bytes):
 
 - the same identity, idempotency key, and entry-byte hash returns the original
   submission state or accepted result;
@@ -593,8 +607,11 @@ The adapter preserves structured failure semantics. A non-2xx response becomes
 a typed `indeterminate`/`rejected` `SubmissionResult` or a typed
 `RegistrySubmissionError`, never a generic failure or a successful result. Both
 representations retain the registry error code and whether the same bytes are
-retryable. Busy, indeterminate, timeout, and unknown transport outcomes retry
-only the identical persisted entry with the same idempotency key. Validation,
+retryable. On `v1`, busy, indeterminate, timeout, and unknown transport outcomes
+retry only the identical persisted entry with the same idempotency key. On `v2`,
+the adapter follows them as in
+[05's `v2` Submission Outcomes](05-transport-and-registry.md#v2-submission-outcomes)
+and resends only bytes the server did not take. Validation,
 preparation mismatch, and idempotency mismatch failures are terminal for that
 prepared entry. In [Known Foundry create](13-known-foundry.md#issuance-recovery),
 the SDK MUST recover and verify any accepted ISSUANCE before making the operation
@@ -604,7 +621,7 @@ be treated as acceptance of the losing bytes. Unresolved submission remains
 recoverable. An SDK MUST NOT turn an unclassified failure into a fresh rotation
 or issuance attempt.
 
-Preparation state includes an expiry and the reserved prior-stream revision.
+On `v1`, preparation state includes an expiry and the reserved prior-stream revision.
 Only an expired preparation that is durably known never to have entered
 submission may be atomically replaced. `submitting`, `indeterminate`, and
 `accepted` records are never reclaimed or regenerated.
@@ -619,6 +636,7 @@ TYPE SubmissionResult
   entryHash: string
   index?: integer
   logRef?: LogRef
+  keyId?: string        // new key's kid for an accepted KEY_ROTATION, when reported
   errorCode?: string
 END
 ```
@@ -628,7 +646,7 @@ replayed submissions and uses structured non-2xx errors for busy, rejected, and
 indeterminate outcomes. Other adapters may return the full state union directly,
 but callers apply the same retry rules in either representation. A successful
 HTTP response with `pending` or `submitting` is incomplete, not acceptance.
-The SDK preserves the exact signed entry bytes and idempotency key for retries
+The SDK preserves the exact signed entry bytes and idempotency key for recovery
 and MUST NOT activate a new key or advance local state as accepted on that basis.
 On every accepted response, including the first attempt, the SDK verifies `entryHash`
 against the exact submitted bytes before activating a new key or advancing local
@@ -1458,7 +1476,9 @@ signature, context, and chain errors are non-transient. A retry cannot repair
 those errors without changing input or configuration. Genuine network outages,
 timeouts, pending submissions, and unavailable checkpoints may be transient.
 An indeterminate append result is retried with the same idempotency key and exact
-entry bytes, never by regenerating timestamps or signatures.
+entry bytes on `v1`, and followed as in
+[05's `v2` Submission Outcomes](05-transport-and-registry.md#v2-submission-outcomes)
+on `v2`, never by regenerating timestamps or signatures.
 
 ### Checkpoint Failure Diagnostics
 

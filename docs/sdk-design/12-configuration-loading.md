@@ -231,6 +231,7 @@ rejected.
 | `DNSID_LOG_POLICY_FILE` | `logTrust.policyDocument` | path; loader reads the file bytes |
 | `DNSID_LOG_TRUST_PROFILE_FILE` | `logTrust.profile` | path; loader reads and parses the file |
 | `DNSID_REGISTRY_URL` | `registry.registryUrl` | string |
+| `DNSID_REGISTRY_API` | `registry.api` | `v1` or `v2`; another nonempty value is an `ArgumentError` |
 | `DNSID_API_KEY` | `RegistryClientFromEnvironment` only; not `LoadedConfig` | trimmed secret, absent if empty |
 | `DNSID_CONFIG_DIR` | `keySource.cliDirectory` | string |
 | `DNSID_KEY_STORE` | `keySource.keyStorePath` | string |
@@ -401,7 +402,8 @@ credential. `RegistryClientFromEnvironment` reads `DNSID_API_KEY` directly,
 trims it, and passes it to `RegistryClient` without storing it in `LoadedConfig`.
 Explicit caller credentials take precedence. The constructor applies the
 [05](05-transport-and-registry.md#registry-responsibilities) loopback default
-when `registryUrl` is absent.
+when `registryUrl` is absent and `api` is `v1`. Explicit code options take
+precedence over loaded values for `api`, as for `registryUrl`.
 
 ## Foundry Create Composition
 
