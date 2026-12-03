@@ -133,7 +133,7 @@ modules use this same error type.
 
 | Topic | `v2` rule |
 |---|---|
-| Creation | Send `fqdn` (optional), `display_name`, `public_key` (required), and `capabilities_url`. Reject GI/root/zone/tier/environment selectors, metadata, `managed=false`, and an idempotency key locally. The server refuses any other body member, and any undeclared query parameter on every route, with 400 `bad_request`. There is no keyed replay: a lost creation response is unresolved, and the SDK does not create again automatically. |
+| Creation | Send `fqdn` (optional), `display_name`, `public_key` (required), and `capabilities_url`. Reject GI/root/zone/tier/environment selectors, metadata, and an idempotency key locally. `managed` is not sent; every `v2` registration is registry-managed, as `publicationAuthority` reports. The server refuses any other body member, and any undeclared query parameter on every route, with 400 `bad_request`. There is no keyed replay: a lost creation response is unresolved, and the SDK does not create again automatically. |
 | Result mapping | `id` is `stream_id`; `domain` is `fqdn`. `publicationConfig` comes from `record`: `v`, `gi`, `ku`, `ek`, `lr`, `su`, and `cu`; there is no `ka`. The SDK uses these URLs as given and never builds a key, status, or log URL from the server's path layout. `publicationAuthority` is `registry`. `registryStatus` is `state`; `ACTIVE` is ready, and `REVOKED` and `RETIRED` are terminal. `dnsPublished` is true when `dns` is `published`. `protocolStatus` comes from `state`, `last_transition_at`, and `revocation_reason`; a `cancelled` agent has no reason, so it has no `protocolStatus`. |
 | Name reuse | The server reuses a name after its agent ends, with a new `stream_id`. A read that returns a different `stream_id` from the saved one is a replacement, not this registration. |
 | Preparation | No `Idempotency-Key`. Issuance preparation returns the same bytes until the ISSUANCE is logged. Rotation preparation reserves nothing; the server checks the predecessor when it admits the signed bytes. |
@@ -146,7 +146,8 @@ modules use this same error type.
 Every `RegistryClient`, including an injected or wrapped one, reports its
 `registryUrl` and `api`. Saved registrations and managed operations store them,
 and resume refuses a client with another URL or API before any request.
-A saved record without `registryApi` was written before `v2` support and is `v1`.
+A saved record without `registryApi` was written before `v2` support: it is `v1`,
+and without `registryUrl` it resumes with the supplied `v1` client.
 
 ### Unified Registration
 
@@ -942,8 +943,11 @@ The `v2` adapter maps each submission answer to the common result. A matching
 | 409 `wrong_state` | `indeterminate`: the bytes can already be in the log behind a later entry |
 | 422 `invalid_entry`, `preparation_mismatch`, or `signature_invalid` | `rejected` for these bytes, if the registration still has the saved `stream_id` |
 
-To follow `submitting` or `indeterminate`, read the registration, as the server
-asks clients to do instead of resubmitting, and apply the first rule that matches:
+The adapter's `SubmitPreparedEvent` takes the saved `stream_id` and a caller-supplied
+search of the saved stream's verified history, and applies these rules itself; no
+other registry operation is added. To follow `submitting` or `indeterminate`, read
+the registration, as the server asks clients to do instead of resubmitting, and
+apply the first rule that matches:
 
 1. A different `stream_id`: the name was registered again. Resolve the saved
    bytes from the saved stream. A 422 for them is not a rejection.
