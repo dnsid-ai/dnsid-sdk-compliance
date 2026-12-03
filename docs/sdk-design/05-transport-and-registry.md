@@ -102,7 +102,7 @@ profiles, not DNSid protocol versions.
 | `RegistryConfig.api` | Prefix | Server |
 |---|---|---|
 | `v1` (default) | `/api/v1` | Identity Digital DNSid API, including `dnsid local` |
-| `v2` | `/v2` | [Open DNSid Server](https://github.com/dnsid-ai/server), contract `0.4.0` |
+| `v2` | `/v2` | [Open DNSid Server](https://github.com/dnsid-ai/server), contract `0.3.0` |
 
 An unknown value is an `ArgumentError`. `v2` requires an explicit `registryUrl`.
 The SDK never probes routes or falls back to the other API. The selection does not
