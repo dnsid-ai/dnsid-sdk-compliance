@@ -115,8 +115,8 @@ Each API has one adapter behind the common `RegistryClient` operations and
 result types. The adapter owns routes, wire names, and outcome mapping.
 Issuance, rotation, and publication waiting use only the common results, so they
 do not branch on the API. An operation the selected API lacks returns
-`UnsupportedRegistry` before network I/O or key generation; Foundry and other
-modules use this same error type.
+[`UnsupportedRegistry`](#unsupportedregistry) before network I/O or key
+generation; Foundry and other modules use this same error type.
 
 | Operation | `v1` route | `v2` route |
 |---|---|---|
@@ -127,8 +127,8 @@ modules use this same error type.
 | `SubmitPreparedEvent` | `POST /api/v1/agent/{domain}/tlog/events` | `POST /v2/agent/{domain}/events` |
 | `RevokeAgent` | `POST /api/v1/agent/{domain}/revoke` | `POST /v2/agent/{domain}/revoke?stream_id={id}` |
 | `RetireAgent` | `POST /api/v1/agent/{domain}/retire` | `POST /v2/agent/{domain}/retire?stream_id={id}` |
-| Cancel | `POST /api/v1/agent/{domain}/cancel` | `POST /v2/agent/{domain}/cancel?stream_id={id}` |
-| Canonical record, signature publication, unregister, Live/proof, onboarding, verification | Routes below | Unsupported |
+| `CancelAgent` | `POST /api/v1/agent/{domain}/cancel` | `POST /v2/agent/{domain}/cancel?stream_id={id}` |
+| Canonical record, signature publication, Live/proof, onboarding, verification | Routes below | Unsupported |
 
 `v2` rules that differ from `v1`:
 
@@ -146,9 +146,8 @@ modules use this same error type.
 
 Every `RegistryClient`, including an injected or wrapped one, reports its
 `registryUrl` and `api`. Saved registrations and managed operations store them,
-and resume refuses a client with another URL or API before any request.
-A saved record without `registryApi` was written before `v2` support: it is `v1`,
-and without `registryUrl` it resumes with the supplied `v1` client.
+and resume refuses a record that lacks them or a client with another URL or API
+before any request.
 
 ### Unified Registration
 
@@ -310,7 +309,8 @@ FUNCTION AwaitRegistryManagedPublication(registryClient: RegistryClient) -> Publ
     IF registration.registryStatus IN ["REJECTED", "CANCELLED", "ERROR", "REVOKED", "RETIRED"] THEN
       RAISE RegistryWorkflowError(registration)
     END
-    IF registration.registryStatus == "READY" AND registration.dnsPublished THEN
+    // v1 reports READY; v2 reports ACTIVE.
+    IF registration.registryStatus IN ["READY", "ACTIVE"] AND registration.dnsPublished THEN
       BREAK
     END
     WaitAccordingToRegistryRetryPolicy()
@@ -367,6 +367,8 @@ TYPE LifecycleOperation
   completedEntryBytes?: bytes
   entryHash?: string
   idempotencyKey?: string
+  registryUrl: string
+  registryApi: v1 | v2
   submissionState?: prepared | submitting | indeterminate | accepted | rejected
   acceptedIndex?: integer
   finalReference?: string
@@ -378,11 +380,13 @@ TYPE LifecycleOperation
 END
 ```
 
-The coordinator retries an unknown append outcome with the identical entry
-bytes and idempotency key. Once submission may have begun, it never regenerates
-timestamps, signatures, or chain metadata. An idempotency key reused with
-different bytes is rejected. Expired preparations may be replaced only under
-[11's durable reclaimability rules](11-c2sp-tlog-binding.md#submission-and-idempotency).
+On `v1`, the coordinator retries an unknown append outcome with the identical
+entry bytes and idempotency key. On `v2`, it follows the outcome as in [`v2`
+Submission Outcomes](#v2-submission-outcomes). Once submission may have begun,
+it never regenerates timestamps, signatures, or chain metadata. An idempotency
+key reused with different bytes is rejected. Expired preparations may be
+replaced only under [11's durable reclaimability
+rules](11-c2sp-tlog-binding.md#submission-and-idempotency).
 
 Protocol status and convergence are reported separately. Revocation can return
 protocol `REVOKED` while log evidence is `pending`; issuance cannot return
@@ -442,7 +446,12 @@ identity, keys, signatures, log context, and chain fields.
 
 ```
 FUNCTION RegistryClient(config: RegistryConfig) -> RegistryClient
-  // Routes below are v1. v2 routes and rules are in Management APIs.
+  // Routes and retry rules below are v1. v2 routes and rules are in Management APIs.
+  // On v2, idempotencyKey parameters stay the caller's durable operation key
+  // but are not sent.
+
+RegistryClient.registryUrl: string   // read-only; the base URL in use
+RegistryClient.api: "v1" | "v2"      // read-only; the selected management API
 
 RegistryClient.RegisterAgent(input: AgentRegistrationInput,
                              idempotencyKey?: string) -> AgentRegistration
@@ -555,12 +564,22 @@ RegistryClient.RetireAgent(domain: string, agentId: string) -> LifecycleResponse
   // retiring a replacement identity registered under the same domain. The
   // registry owns RETIREMENT append and convergence; the SDK MUST NOT append one.
 
+RegistryClient.CancelAgent(domain: string, agentId?: string) -> LifecycleResponse
+  // POST {baseUrl}/api/v1/agent/{domain}/cancel with no body. Applies only
+  // before the ISSUANCE is submitted; afterwards, revoke or retire. The v1 route
+  // takes no agent ID, so it cannot protect a replacement registration. v2
+  // requires agentId and sends it as stream_id.
+
 RegistryClient.SubmitPreparedEvent(domain: string, entryBytes: bytes,
-                                   idempotencyKey: string) -> SubmissionResult
+                                   idempotencyKey: string,
+                                   search?: SubmissionSearch) -> SubmissionResult
   // POST {baseUrl}/api/v1/agent/{domain}/tlog/events with entryBytes as the exact
   // application/json request body and idempotencyKey as the Idempotency-Key header.
   // Submits the exact complete canonical bytes. A timeout or indeterminate result
   // is retried with the same bytes and idempotency key.
+  // v1 ignores search. On v2, search looks for entryBytes in the verified
+  // lifecycle history of the saved stream (the stream of the identity's saved
+  // lr) and returns the accepted index or none; see v2 Submission Outcomes.
   // A non-2xx response is normalized to a typed indeterminate/rejected
   // SubmissionResult or raises RegistrySubmissionError after preserving the
   // registry error code and retry classification. It is not reduced to a generic
@@ -609,9 +628,10 @@ Registry-prepared canonical TXT record content for a local identity signing work
 | `previousKeyId` | string | yes | RFC 7638 thumbprint of the SDK's current operational key. The registry rejects a stale or concurrent rotation. |
 | `publicKey` | JWK | yes | One pending public signing key, including `kid` and `alg`; private JWK members are forbidden. |
 
-The idempotency key is supplied separately as transport metadata. Reusing it
-with different key material fails. A second preparation against the same
-previous key also fails, even with another idempotency key.
+On `v1`, the idempotency key is supplied separately as transport metadata.
+Reusing it with different key material fails. A second preparation against the
+same previous key also fails, even with another idempotency key. `v2`
+preparation is stateless; see [Management APIs](#management-apis).
 
 #### Account Binding Discovery
 
@@ -835,7 +855,7 @@ Registry registration or verification result for a local identity.
 | `domain` | string | yes | Registered agent FQDN. |
 | `publicationConfig` | PublicationConfig | conditional | Authoritative publication snapshot; required for the Identity Digital adapter, decoded from `publication_config`. Retained with the immutable ID and domain. |
 | `publicationAuthority` | `"client"` or `"registry"` | yes | Registry declaration of who controls the accountable-entity key and signs the DNSid record. For the current product API, `managed="dnsid"` maps to `"registry"` and `managed="self"` maps to `"client"`; other implementations MUST report this explicitly rather than infer it solely from DNS hosting, profile tags, or key availability. |
-| `registryStatus` | string | yes | Registry-controlled registration workflow state exactly as returned by the management API, such as `PENDING`, `PROVISIONING`, `VERIFICATION`, `VERIFIED`, `READY`, `REJECTED`, `CANCELLED`, `ERROR`, `REVOKED`, or `RETIRED`. This is not protocol `AgentStatus.state`. |
+| `registryStatus` | string | yes | Registry-controlled registration workflow state exactly as returned by the management API, such as `PENDING`, `PROVISIONING`, `VERIFICATION`, `VERIFIED`, `READY`, `REJECTED`, `CANCELLED`, `ERROR`, `REVOKED`, or `RETIRED` on `v1`, and `PENDING`, `PROVISIONING`, `VERIFYING`, `ACTIVE`, `REVOKED`, or `RETIRED` on `v2`. This is not protocol `AgentStatus.state`. |
 | `dnsPublished` | boolean | no | Registry observation that DNS publication completed. Meaningful for registry-managed publication; successful SDK publication still requires resolving and validating the record. |
 | `protocolStatus` | AgentStatus | no | Complete protocol-facing lifecycle status, when the registry response supplies authoritative state, transition time, and conditional revocation reason. SDKs MUST NOT construct this object solely by mapping `registryStatus`; they MAY obtain it from the identity's `su` endpoint or an equivalent complete protocol-status object returned by the registry. |
 | `oidcIssuerUrl` | string | no | Exact `oidc_issuer_url` returned by the registry. Persist it for OIDC operations rather than deriving an issuer from the registry hostname. |
@@ -921,10 +941,10 @@ Typed failure from prepared-event submission. A binding may instead normalize a
 structured non-2xx response to the equivalent typed indeterminate or rejected
 `SubmissionResult`; both surfaces preserve the registry's stable `errorCode`
 and retry classification. An error object additionally carries the HTTP status
-and a `retrySameEntry` flag. Registry adapters recognize both
-`TLOG_SUBMISSION_BUSY` and `submission_busy` as busy submissions. Either code,
-or `TLOG_SUBMISSION_INDETERMINATE`, requires retrying the identical `entryBytes`
-with the same idempotency key. `IDEMPOTENCY_MISMATCH`,
+and a `retrySameEntry` flag. On `v1`, `TLOG_SUBMISSION_BUSY` and
+`TLOG_SUBMISSION_INDETERMINATE` require retrying the identical `entryBytes`
+with the same idempotency key. On `v2`, `submission_busy` is `indeterminate` and
+follows [`v2` Submission Outcomes](#v2-submission-outcomes). `IDEMPOTENCY_MISMATCH`,
 `TLOG_PREPARATION_MISMATCH`, and `TLOG_INVALID_ENTRY` are terminal for those
 prepared bytes. Foundry create MUST perform [issuance recovery](13-known-foundry.md#issuance-recovery)
 before making the operation failure final. Unknown transport failures remain
@@ -944,16 +964,18 @@ The `v2` adapter maps each submission answer to the common result. A matching
 | 409 `wrong_state` | `indeterminate`: the bytes can already be in the log behind a later entry |
 | 422 `invalid_entry`, `preparation_mismatch`, or `signature_invalid` | `rejected` for these bytes, if the registration still has the saved `stream_id` |
 
-The adapter's `SubmitPreparedEvent` takes the saved `stream_id` and a caller-supplied
-search of the saved stream's verified history, and applies these rules itself; no
-other registry operation is added. To follow `submitting` or `indeterminate`, read
+The adapter's `SubmitPreparedEvent` takes the saved `stream_id` from the
+identity's saved `lr` and uses the caller's `search` of that stream's verified
+history. It applies these rules itself; no other registry operation is added.
+To follow `submitting` or `indeterminate`, read
 the registration, as the server asks clients to do instead of resubmitting, and
 apply the first rule that matches:
 
 1. A different `stream_id`: the name was registered again. Resolve the saved
    bytes from the saved stream. A 422 for them is not a rejection.
 2. The read is 404: the registration was cancelled before its ISSUANCE was
-   submitted. The operation is terminal.
+   submitted. The result is `rejected` with `errorCode` `not_found`; the
+   operation is terminal.
 3. The saved `entry_hash` is in `pending_entries`: still `submitting`.
 4. `chain_head.entry_hash` is the saved hash: `accepted` at `chain_head.index`
    and `chain_head.event_ref`.
@@ -962,6 +984,17 @@ apply the first rule that matches:
 6. Otherwise the server did not take the bytes: send the identical bytes again.
 
 To resolve from the saved stream, search its verified lifecycle history for the
-exact bytes. Found bytes are `accepted` at that index. Bytes not found leave the
-operation unresolved: keep the bytes and signing paused, and do not prepare a new
-event without an explicit recovery decision.
+exact bytes. Found bytes are `accepted` at that index. Without a `search`, or
+when the bytes are not found, the result stays `indeterminate`: keep the bytes
+and signing paused, and do not resubmit or prepare a new event. Leaving this
+state is an application or operator decision outside the SDK, such as
+revocation and reissuance.
+
+#### UnsupportedRegistry
+
+Typed, non-transient error: the selected registry or management API does not
+provide the requested operation or contract. It carries the selected `api` and
+the operation name. The registry client raises it before network I/O when the
+selected API lacks the operation (see [Management APIs](#management-apis)).
+Known Foundry raises it when the registry does not serve its onboarding
+contract. A retry with the same configuration cannot succeed.

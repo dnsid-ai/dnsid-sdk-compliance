@@ -415,7 +415,7 @@ text. Errors keep progress; calling `Create` or `Active` again resumes.
 | `KEY_MISMATCH` | The supplied key differs from the existing identity (server HTTP 409, PR #3304). Remedy text points to the one-identity-per-cloud guidance ([D9, #63](https://github.com/Identity-Digital/known-foundry/issues/63)). |
 | `KEY_REVOKED` | The organization API credential is revoked (E4). Not inferred from a generic 403. |
 | `SigningPaused` | Signing is paused; see [Signing](#signing). |
-| `UnsupportedRegistry` | The registry does not serve the Identity Digital onboarding contract; see [Server Compatibility](#server-compatibility-and-enablement). |
+| [`UnsupportedRegistry`](05-transport-and-registry.md#unsupportedregistry) | The registry does not serve the Identity Digital onboarding contract, or the selected API is not `v1`; see [Server Compatibility](#server-compatibility-and-enablement). |
 | Busy, deadline, unsupported contract or algorithm, workflow outcome, terminal identity | Separate categories with structured causes. |
 
 Keep `422 IDEMPOTENCY_MISMATCH` and Live `409 IDEMPOTENCY_CONFLICT` as their own

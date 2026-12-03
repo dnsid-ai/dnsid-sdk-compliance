@@ -1497,8 +1497,10 @@ algorithm before preparing or submitting the event. Configuration changes alone
 do not rotate or replace the active signer.
 
 Draft 01 lists publication of the new live key before the immutable
-`KEY_ROTATION` append. A registry may do them in either order: the `v2` server
-appends first and then switches `ku`. The SDK does not depend on the order.
+`KEY_ROTATION` append, but states no normative order between them, so a
+registry may do them in either order. Steps 12 and 13 show the `v1` order. The
+`v2` server appends first and switches `ku` when it records the append, so with
+`v2` step 13 precedes step 12; step 15 still runs after both.
 These are not an atomic distributed transaction, so implementations expose a
 durable, server-reconciled operation rather than claiming one-shot atomicity.
 While publication leads the append, continuity verification fails closed.
@@ -1564,8 +1566,11 @@ that is still listed but unavailable is not completed supersession; recovery MUS
 fail closed.
 Its state handling is:
 
-- prepared, submitting, or indeterminate: ensure signing is paused and retry the
-  exact bytes with the same idempotency key;
+- prepared, submitting, or indeterminate: ensure signing is paused and submit
+  the exact bytes again through `SubmitPreparedEvent`: on `v1`, with the same
+  idempotency key; on `v2`, the adapter first follows the registration as in
+  [05's `v2` Submission Outcomes](05-transport-and-registry.md#v2-submission-outcomes)
+  and resends only bytes the server did not take;
 - accepted but not activated: do not create a new event; reconcile activation and
   supersession idempotently from the accepted record;
 - activated but still paused: restore application signing to the saved active
