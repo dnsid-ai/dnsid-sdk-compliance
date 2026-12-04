@@ -54,7 +54,7 @@ END
 
 TYPE LogTrust
   managed?: boolean                 // true selects the embedded managed catalog (11: DNSid-Managed Trust)
-  profile?: object                  // trust profile document (11: Trust Profiles)
+  profiles?: []object               // trust profile documents (11: Trust Profiles, Trust Profile Catalogs)
   policyDocument?: bytes            // trusted tlog-policy document (11: Verification Convenience Factory)
   policyUrl?: string                // explicit trust-policy URL (11: Verification Convenience Factory)
 END
@@ -70,7 +70,9 @@ END
 ```
 
 `LogTrust` MUST contain exactly one variant when `Construct` uses it; zero or
-more than one fails with `ArgumentError`. `managed: false` is rejected with
+more than one fails with `ArgumentError`. The one permitted combination is
+`managed: true` with `profiles`, which adds caller profiles to the managed
+catalog. `managed: false` and an empty `profiles` list are rejected with
 `ArgumentError`; omit the field instead. When the caller supplies
 `deps.logRegistry`, `logTrust` is not inspected. `logTrust` is atomic under
 merge: a later source that sets any variant replaces the whole section.
@@ -229,7 +231,8 @@ rejected.
 | `DNSID_PRIVATE_HOSTS` | `dnsid.transport.privateAddressHosts` | comma-separated; entries trimmed, empties dropped; absent when nothing remains |
 | `DNSID_LOG_POLICY_URL` | `logTrust.policyUrl` | string |
 | `DNSID_LOG_POLICY_FILE` | `logTrust.policyDocument` | path; loader reads the file bytes |
-| `DNSID_LOG_TRUST_PROFILE_FILE` | `logTrust.profile` | path; loader reads and parses the file |
+| `DNSID_LOG_TRUST_PROFILE_FILE` | `logTrust.profiles` | path; loader reads and parses one profile document as a one-element list |
+| `DNSID_LOG_TRUST_CATALOG_FILE` | `logTrust.profiles` | path; loader reads and parses a JSON array of profile documents; setting both this and `DNSID_LOG_TRUST_PROFILE_FILE` is `ArgumentError` |
 | `DNSID_REGISTRY_URL` | `registry.registryUrl` | string |
 | `DNSID_REGISTRY_API` | `registry.api` | `v1` or `v2`; another nonempty value is an `ArgumentError` |
 | `DNSID_API_KEY` | `RegistryClientFromEnvironment` only; not `LoadedConfig` | trimmed secret, absent if empty |
@@ -269,7 +272,7 @@ not core identity construction or counterparty policy.
 | Section | Maps to |
 |---|---|
 | `dnsid` | `DnsidConfig`, validated by the `IdentityManager` constructor. |
-| `logTrust` | `LogTrust`; exactly one of `managed`, `profile` (inline document), or `policyUrl`. `policyDocument` has no file member; supply it through `DNSID_LOG_POLICY_FILE` or code. |
+| `logTrust` | `LogTrust`; exactly one of `managed`, `profiles` (inline array of documents), or `policyUrl`, or `managed` together with `profiles`. `policyDocument` has no file member; supply it through `DNSID_LOG_POLICY_FILE` or code. |
 | `registry` | `RegistryConfig`, validated by the `RegistryClient` constructor. |
 | `foundry` | `FoundryConfig`, a plain data type owned by this loader; the loader checks members and types, and the [Foundry module](13-known-foundry.md#configuration-and-trust) validates and resolves values. |
 | `keySource` | `KeySource`; availability and provider settings validated by the selected factory. |
@@ -366,15 +369,16 @@ END
 `Construct` adds no configuration values. The factories it calls are
 constructors and apply their own defaults, like any other constructor.
 
-`LogRegistryFromTrust` dispatches on the single `LogTrust` variant.
+`LogRegistryFromTrust` dispatches on the `LogTrust` variant.
 `managed: true` calls the
 [managed factory](11-c2sp-tlog-binding.md#dnsid-managed-trust) with `resourceFetcher`
-set to a bounded safe fetcher constructed from `loaded.dnsid.transport`. All
+set to a bounded safe fetcher constructed from `loaded.dnsid.transport`, and with
+`additionalProfiles` set to `profiles` when present. All
 selected log readers therefore honor the effective DNS resolver, `caBundlePath`,
 and `privateAddressHosts`, without changing managed trust or freshness defaults.
-`profile`, `policyDocument`, and `policyUrl` call the
+`profiles` alone, `policyDocument`, and `policyUrl` call the
 [generic factory](11-c2sp-tlog-binding.md#verification-convenience-factory)
-with that one trust input, `transport` set to `loaded.dnsid.transport` so the
+with that one trust input (`profiles` as `trustProfiles`), `transport` set to `loaded.dnsid.transport` so the
 policy fetch honors `caBundlePath` and `privateAddressHosts`, and the same
 fixed defaults the managed factory documents: checkpoint maximum age 10
 minutes, maximum stream-bundle lifetime 10 minutes, allowed clock skew zero.
@@ -468,13 +472,20 @@ verify` reads; there are no SDK-local aliases.
 | Deployment file adds a checkpoint-store path or recovery member to `logTrust` | Rejected as an unknown member; store setup remains code-only. |
 | `DNSID_LOG_POLICY_URL`, `DNSID_CA_BUNDLE`, `DNSID_PRIVATE_HOSTS=.test` set | Policy fetch uses the CA bundle and private-host allowance; verification of a `.test` draft 01 identity succeeds with no further wiring. |
 | `DNSID_LOG_TRUST_PROFILE_FILE` set, profile carries bundle verifier keys | Registry constructs with the 10-minute bundle lifetime default; no `ArgumentError`. |
+| `DNSID_LOG_TRUST_CATALOG_FILE` set with two profiles for different logs | One registry; each `lr` selects its own profile; an `lr` for neither log fails closed. |
+| `DNSID_LOG_TRUST_PROFILE_FILE` and `DNSID_LOG_TRUST_CATALOG_FILE` both set | Loader fails with `ArgumentError`; it does not pick or concatenate. |
+| File `logTrust` sets `managed: true` and `profiles` | Managed catalog plus the caller profiles, under the managed fixed defaults. |
+| File `logTrust` sets `managed: true` and a profile with a managed selector or origin | Construction fails with `ArgumentError`; the managed entry is not replaced. |
+| `logTrust.profiles` has two profiles with the same selector, or with the same derived origin (such as `http` and `https` for one host) | Construction fails with `ArgumentError`. |
+| `logTrust.profiles` is `[]` | Construction fails with `ArgumentError`. |
+| File `logTrust` sets `managed: true` and `profiles`, environment sets `DNSID_LOG_TRUST_CATALOG_FILE` | Result is the environment `profiles` only; `logTrust` is replaced as a whole. |
 | `logTrust.managed: true` with custom DNS, CA bundle, or private hosts | Managed log fetches use effective transport settings through `resourceFetcher`; trust and freshness defaults remain fixed. |
 | `DNSID_CONFIG_DIR` and `DNSID_KEY_STORE` both set | Operational key from the CLI directory; key store unused. |
 | CLI `config.json` with `entity_key_path`, no caller `entityKeyProvider` | Entity key provider loaded from the resolved path. |
 | `IdentityManagerFromDnsid()` with `DNSID_CONFIG_DIR` set | Reads `~/.dnsid`; the variable is not consulted. |
 | Same inputs through a convenience constructor and through manual `Load → Merge → Construct` | Identical validated snapshot and dependency wiring. |
 | `DNSID_PUBLIC_URL`, `DNSID_AGENT_PORT`, `DNSID_SERVER` set | Ignored by SDK loaders. |
-| Deployment file with unknown member, or `logTrust` with zero or two variants and no caller `logRegistry` | Loader or construction fails with `ArgumentError`. |
+| Deployment file with unknown member, or `logTrust` with zero variants or a combination other than `managed` with `profiles`, and no caller `logRegistry` | Loader or construction fails with `ArgumentError`. |
 | Deployment file selects an available cloud provider and existing key | Same provider/key as explicit configuration; credentials remain outside deployment/recovery data. |
 | Selected provider package is absent or not linked | ArgumentError with install/build remedy before account discovery or mutations; no file fallback. |
 | Caller injects a provider while file selects an unavailable provider | Injected provider wins; displaced provider package is not loaded. |

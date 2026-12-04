@@ -823,6 +823,27 @@ witness <name> <verifier-key> [<witness-url>]
 The URL is a transport hint for software that contacts the witness. It is not
 part of witness-key trust and a verification-only parser accepts both forms.
 
+Policies can come from log operators other than DNSid-managed deployments.
+In addition to the pinned grammar, the binding applies these rules to every
+policy it accepts:
+
+- A policy with no `log` line is rejected. This binding has no other source of
+  log keys.
+- Witness keys MUST use the cosignature key type of the pinned
+  `tlog-cosignature` revision (`0x04`, Ed25519). Other witness key types are
+  rejected.
+- Only the policy log whose key name equals the checkpoint origin derived from
+  the bound reference can satisfy the log-signature requirement. A signature
+  from another log in the same policy does not.
+- For a `public` reference, that log key MUST be an Ed25519 log key (`0x01`),
+  and a policy whose quorum is `none` is rejected.
+- The URL on a `log` line is not used. The reader fetches only from the bound
+  log prefix.
+
+Checks that depend on the bound reference run when the reader is constructed
+or first used, before evidence is accepted. A rejected policy is a
+non-transient invalid-policy error.
+
 Append-only consistency state is scoped by checkpoint origin. After checkpoint
 signature and witness-policy verification, a reader loads the previously
 trusted checkpoint for that origin. A smaller tree is a rollback and fails. An
@@ -1146,10 +1167,12 @@ signers:
 Version 1 has exactly these members. `scope` and `log_prefix` use the same
 canonical rules as an `lr`; the policy MUST parse as the pinned C2SP policy
 revision and its log key name MUST equal the checkpoint origin derived from
-`log_prefix`; `bundle_verifier_keys` contains one or more signed-note Ed25519
+`log_prefix`; `bundle_verifier_keys` contains zero or more signed-note Ed25519
 verifier-key strings whose underlying public keys are distinct from each other
 and from every checkpoint log or witness key. Their signed-note key IDs MUST
 also be unique within the profile so a bundle `kid` selects exactly one key.
+An empty array means the log publishes no accepted stream-bundle signer;
+readers for that profile use the bounded raw scanner.
 Unknown versions, members, duplicate JSON members, duplicate keys or key IDs,
 malformed policy or keys, overlapping key roles, and mismatched origins fail
 closed. Runtime limits, freshness, fallback, and checkpoint persistence are
@@ -1199,7 +1222,7 @@ INTERFACE C2spBoundedResourceFetcher
 END
 
 TYPE C2spTlogVerificationOptions
-  trustProfile?: C2spTlogTrustProfile
+  trustProfiles?: []C2spTlogTrustProfile
   policyDocument?: bytes
   policyUrl?: string
   maxPolicyBytes?: integer
@@ -1223,10 +1246,11 @@ Names are illustrative. A language binding may call the bounded resource
 fetcher a transport and may express cancellation, deadlines, durations, and
 capability declarations idiomatically, but it preserves the same behavior.
 
-Exactly one of `trustProfile`, `policyDocument`, and `policyUrl` is required.
-When `trustProfile` is selected, direct bundle verifier keys MUST NOT also be
-supplied; its exact scope and log prefix constrain every reader created by the
-factory. `policyDocument` is already trusted caller input. `policyUrl` is an explicitly caller-selected
+Exactly one of `trustProfiles`, `policyDocument`, and `policyUrl` is required.
+`trustProfiles` MUST contain at least one profile. When it is selected, direct
+bundle verifier keys MUST NOT also be supplied, and readers are selected under
+the [trust profile catalog](#trust-profile-catalogs) rules.
+`policyDocument` is already trusted caller input. `policyUrl` is an explicitly caller-selected
 absolute HTTPS trust-policy location. The factory MUST NOT infer a policy URL
 from an unverified identity record, its `lr`, or its log prefix. In particular,
 the advisory `<log-prefix>/dnsid-policy` location does not become a trust anchor
@@ -1235,12 +1259,14 @@ as separate trusted configuration, including any non-default port, rather than
 asking an application to reconstruct it from `lr`.
 
 The effective bundle verifier keys come from the selected trust profile or the
-direct `bundleVerifierKeys` option. When that set is empty, the factory uses the
+direct `bundleVerifierKeys` option, and are evaluated separately for each
+profile. When that set is empty, the factory uses the
 standard bounded raw scanner. When one or more independently trusted verifier
 keys are supplied, the factory uses stream bundles as the preferred evidence source for ordinary
 reader operations. `maxBundleLifetime` is then required and positive; bundle
 byte and event limits retain finite SDK defaults. `requireStreamBundle` requires
-at least one verifier key and disables raw-scan fallback. This mode is useful for
+at least one verifier key for every selected profile and disables raw-scan
+fallback. This mode is useful for
 deployment validation and environments where an unexpectedly unavailable bundle
 endpoint must be visible as failure.
 
@@ -1369,6 +1395,48 @@ Bindings continue to expose policy parsing, custom source/scanner construction,
 method registration, and checkpoint-store injection for private transports,
 portable bundles, mirrors, archives, and other advanced deployments.
 
+## Trust Profile Catalogs
+
+A trust profile catalog is a set of entries, each bound to one exact
+`(scope, canonical log_prefix)` selector. A caller-supplied `trustProfiles`
+list is a catalog. The [DNSid-managed catalog](#dnsid-managed-trust), with any
+caller additions, is another. A catalog lets one registry verify identities on
+DNSid-managed logs and on logs run by other operators. Each entry keeps its own
+policy, witness quorum, and bundle verifier keys; policies of different entries
+are never combined.
+
+Catalog construction MUST:
+
+- validate every entry as a complete trust profile or policy document;
+- reject duplicate selectors, including a caller profile whose selector equals
+  a managed entry's selector. A caller entry never replaces a managed entry;
+- reject two entries whose derived checkpoint origins are equal. Trusted
+  checkpoint state is keyed by origin, and the origin omits the scheme, so the
+  same host and path under `http` and `https`, or the same prefix under two
+  scopes, collide.
+
+These failures are `ArgumentError` at construction, before network I/O.
+
+Selection parses the complete `c2sp-tlog` `lr` and dispatches on exactly:
+
+```text
+(scope, canonical log_prefix)
+```
+
+The parser MUST first enforce the ordinary reference grammar and canonical URL
+rules. Selection MUST NOT use prefix, suffix, hostname-substring, environment
+label, policy-origin inference, or fallback to another catalog entry. Unknown
+selectors, wrong scopes, deceptive hostnames, and malformed or noncanonical
+references fail closed. A checkpoint is verified only under the selected
+entry's policy. In the ordinary `IdentityManager` flow this selection occurs
+only after `sg` authenticates the record containing `lr`.
+
+For each entry, the implementation constructs an ordinary single-entry
+verification registry and registers one outer exact-dispatch factory. It reuses
+the selected registry's bound reader rather than implementing verification a
+second time. One supplied or default resource fetcher and one checkpoint store
+are shared across all entries.
+
 ## DNSid-Managed Trust
 
 Bindings MUST expose a separately named, opt-in convenience factory for
@@ -1396,28 +1464,16 @@ trust material. A profile, policy, signer, or update advertised by a log origin
 is not trusted unless a later SDK release or explicit caller configuration
 independently accepts it.
 
-The managed factory parses the complete `c2sp-tlog` `lr` and dispatches on
-exactly:
+The managed factory follows the [trust profile catalog](#trust-profile-catalogs)
+selection and construction rules. Managed catalog construction also MUST parse
+and validate every embedded document and require each profile selector or
+policy origin to agree with its catalog selector.
 
-```text
-(scope, canonical log_prefix)
-```
-
-The parser MUST first enforce the ordinary reference grammar and canonical URL
-rules. Selection MUST NOT use prefix, suffix, hostname-substring, environment
-label, policy-origin inference, or fallback to another catalog entry. Unknown
-selectors, wrong scopes, deceptive hostnames, and malformed or noncanonical
-references fail closed. In the ordinary `IdentityManager` flow this selection
-occurs only after `sg` authenticates the record containing `lr`.
-
-For each catalog entry, the implementation constructs an ordinary generic
-verification registry and registers one outer exact-dispatch factory. It reuses
-the selected registry's bound reader rather than implementing verification a
-second time. One supplied or default resource fetcher and one checkpoint store
-are shared across all catalog entries. Catalog construction MUST parse and
-validate every embedded document, require each profile selector or policy origin
-to agree with its catalog selector, and reject duplicate selectors.
-Caller-supplied trust MUST NOT be merged into this managed catalog.
+A caller MAY add trust profiles through `additionalProfiles`. They join the
+managed catalog under the same rules, so a caller profile whose selector or
+derived origin equals a managed entry's is rejected at construction. Caller
+configuration therefore cannot replace or weaken a managed entry. Added
+profiles use the fixed defaults below.
 
 The language-agnostic surface is:
 
@@ -1425,16 +1481,18 @@ The language-agnostic surface is:
 TYPE DnsidManagedVerificationOptions
   resourceFetcher?: C2spBoundedResourceFetcher
   trustedCheckpointStore?: TrustedC2spCheckpointStore
+  additionalProfiles?: []C2spTlogTrustProfile
 END
 
 CreateDnsidManagedVerificationRegistry(options?: DnsidManagedVerificationOptions) -> LogRegistry
 ```
 
 Names, asynchronous construction, and cancellation are language-idiomatic. The
-managed options expose only shared infrastructure: a bounded safe resource
-fetcher, a trusted checkpoint store, and any idiomatic cancellation signal.
-Callers needing different trust, freshness, limits, or bundle requirements use
-the generic verification factory.
+managed options expose only shared infrastructure (a bounded safe resource
+fetcher, a trusted checkpoint store, and any idiomatic cancellation signal) and
+additional caller profiles. Callers that do not want the managed roots, or that
+need different freshness, limits, or bundle requirements, use the generic
+verification factory.
 
 With no options, the managed factory uses the generic safe fetcher and scan
 limits plus these fixed defaults:
@@ -1442,10 +1500,11 @@ limits plus these fixed defaults:
 - checkpoint maximum age: 10 minutes;
 - maximum stream-bundle lifetime: 10 minutes;
 - allowed clock skew: zero;
-- verified stream bundles preferred for profile-backed entries, with hash-tile
-  consistency proofs for checkpoint advancement and raw scanning only under
-  the bundle availability fallback rules above;
-- policy-only entries use the bounded raw scanner directly; and
+- verified stream bundles preferred for profile-backed entries with bundle
+  verifier keys, with hash-tile consistency proofs for checkpoint advancement
+  and raw scanning only under the bundle availability fallback rules above;
+- policy-only entries and profiles without bundle verifier keys use the
+  bounded raw scanner directly; and
 - one in-memory checkpoint store shared by every catalog entry and reader from
   that managed registry.
 
@@ -1577,12 +1636,21 @@ Each SDK implementation provides tests for:
   exception, and no fallback after invalid bundle bytes or consistency-path
   failures;
 - trust-profile conformance covering exact scope/prefix binding, multiple
-  bundle verifier keys for rotation, caller-supplied profiles, and rejection of
+  bundle verifier keys for rotation, caller-supplied profiles, an empty
+  verifier-key array selecting raw scanning, and rejection of
   unknown or duplicate members, malformed or colliding keys, bundle/checkpoint
   key-role overlap, and policy-origin mismatch;
+- the [policy acceptance rules](#checkpoint-proof-and-policy-verification):
+  rejection of a policy with no `log` line or a non-cosignature witness key, a
+  signature from another policy log not satisfying the origin's log, the `log`
+  line URL never used for fetching, and rejection of `quorum none` or a
+  non-Ed25519 origin log key for a `public` reference;
 - managed-catalog selection covering exact development and production
   selectors, wrong scopes, unknown and deceptive prefixes, and malformed or
-  noncanonical references; and
+  noncanonical references;
+- the [trust catalog scenarios](conformance/README.md#c2sp-trust-profile-catalogs),
+  including several caller profiles, managed plus caller profiles, and
+  construction-time rejection of duplicate selectors and colliding origins; and
 - shared published vectors accepted and rejected identically by every SDK.
 
 Factory integration tests use a maintained local or hermetic fixture rather

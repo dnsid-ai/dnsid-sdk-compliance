@@ -334,6 +334,30 @@ loaded as an SDK trust catalog. Operational trust material remains the reviewed
 snapshot vendored by each SDK release. `reason` text documents the expected
 selection outcome but is not a normative error string.
 
+## C2SP trust profile catalogs
+
+The normative behavior is defined by the binding's
+[trust profile catalog](../11-c2sp-tlog-binding.md#trust-profile-catalogs),
+[managed trust](../11-c2sp-tlog-binding.md#dnsid-managed-trust), and
+[policy acceptance](../11-c2sp-tlog-binding.md#checkpoint-proof-and-policy-verification)
+rules. There are no shared vectors for these scenarios yet; SDK-native tests
+MUST cover them until shared vectors are added.
+
+| Scenario | Required result |
+|---|---|
+| Generic factory with two caller profiles for different logs | Each exact `lr` selects its own profile and policy; an `lr` for neither log fails closed. |
+| Managed factory with an additional caller profile | Managed selectors still select managed entries; the caller selector selects the caller profile. |
+| Caller profile with the same selector as a managed entry | `ArgumentError` at construction; the managed entry is not replaced. |
+| Two profiles with the same selector | `ArgumentError` at construction. |
+| Two profiles whose derived origins are equal, such as `http://log.example` under `testnet` and `https://log.example` under `public` | `ArgumentError` at construction. |
+| Checkpoint for one entry's origin signed under another entry's policy | Rejected; no checkpoint state changes for either origin. |
+| Profile with an empty `bundle_verifier_keys` array | Accepted; readers for that entry use the bounded raw scanner. `requireStreamBundle` with that profile is `ArgumentError`. |
+| Policy with no `log` line, or a witness key that is not a `0x04` cosignature key | Rejected as an invalid policy. |
+| Policy with two logs; checkpoint for origin A signed only by log B | Rejected; B's signature does not satisfy A's log-signature requirement. |
+| `public` reference with a policy whose quorum is `none`, or whose origin log key is not Ed25519 | Rejected as an invalid policy before evidence is accepted. |
+| `testnet` reference with a policy whose quorum is `none` | Accepted as an explicit local trust decision. |
+| Policy `log` line with a URL that differs from the bound log prefix | The URL is not fetched; resources come from the bound prefix only. |
+
 ## C2SP checkpoint continuity and storage
 
 The normative behavior is defined by the binding's
