@@ -121,6 +121,7 @@ generation; Foundry and other modules use this same error type.
 | Operation | `v1` route | `v2` route |
 |---|---|---|
 | `RegisterAgent` | `POST /api/v1/agent` | `POST /v2/agent` |
+| `ListAgents` | `GET /api/v1/agent` | `GET /v2/agent` |
 | `GetRegistration` | `GET /api/v1/agent/{domain}/status` | `GET /v2/agent/{domain}/status` |
 | `PrepareIssuance` | `GET /api/v1/agent/{domain}/tlog/issuance/prepare` | `GET /v2/agent/{domain}/prepare/issuance` |
 | `PrepareKeyRotation` | `POST /api/v1/agent/{domain}/tlog/key-rotation/prepare` | `POST /v2/agent/{domain}/prepare/key-rotation` |
@@ -134,9 +135,9 @@ generation; Foundry and other modules use this same error type.
 
 | Topic | `v2` rule |
 |---|---|
-| Creation | Send `fqdn` (optional), `display_name`, `public_key` (required), and `capabilities_url`. Reject GI/root/zone/tier/environment selectors, metadata, and an idempotency key locally. `managed` is not sent; every `v2` registration is registry-managed, as `publicationAuthority` reports. The server refuses any other body member, and any undeclared query parameter on every route, with 400 `bad_request`. There is no keyed replay: a lost creation response is unresolved, and the SDK does not create again automatically. |
+| Creation | Require `domain` and `publicKeyJwk`, serialized as `fqdn` and `public_key`; reject omission locally with `ArgumentError` before network I/O. Optional `name` and `capabilitiesUrl` serialize as `display_name` and `capabilities_url`. Reject GI/root/zone/tier/environment selectors, metadata, and an idempotency key locally. `managed` is not sent; every `v2` registration is registry-managed, as `publicationAuthority` reports. Accept HTTP 201 or 200. Identical-request replay is limited to before ISSUANCE submission; no keyed replay or automatic creation retries. See [Registration Replay and Recovery](#registration-replay-and-recovery). The server refuses any other body member, and any undeclared query parameter on every route, with 400 `bad_request`. |
 | Result mapping | `id` is `stream_id`; `domain` is `fqdn`. `publicationConfig` comes from `record`: `v`, `gi`, `ku`, `ek`, `lr`, `su`, and `cu`; there is no `ka`. The SDK uses these URLs as given and never builds a key, status, or log URL from the server's path layout. `publicationAuthority` is `registry`. `registryStatus` is `state`; `ACTIVE` is ready, and `REVOKED` and `RETIRED` are terminal. `dnsPublished` is true when `dns` is `published`. `protocolStatus` comes from `state`, `last_transition_at`, and `revocation_reason`. |
-| Name reuse | The server reuses a name after its agent ends, with a new `stream_id`. A read that returns a different `stream_id` from the saved one is a replacement, not this registration. |
+| Name reuse | The server reuses a name after its agent ends, with a new `stream_id`. Another creation POST after cancellation or name reuse can create a new registration. Preserve known stream IDs and compare them with recovery responses and reads: a different `stream_id` is a replacement, not this registration. |
 | Preparation | No `Idempotency-Key`. Issuance preparation returns the same bytes until the ISSUANCE is logged. Rotation preparation reserves nothing; the server checks the predecessor when it admits the signed bytes. |
 | Submission | No `Idempotency-Key`; the server deduplicates exact bytes. Outcomes map as in [`v2` Submission Outcomes](#v2-submission-outcomes). |
 | Lifecycle | Always send `stream_id` from the saved registration, so a retry cannot end a replacement. `reason` uses the specification's codes. Cancel applies only before the ISSUANCE is submitted, and deletes the registration; a retried cancel that answers 404 is done. A revoke before the ISSUANCE is submitted is 409 `wrong_state`; cancel instead. On 409 `wrong_state`, read the registration: another `stream_id` means the name was replaced. |
@@ -448,19 +449,26 @@ identity, keys, signatures, log context, and chain fields.
 ```
 FUNCTION RegistryClient(config: RegistryConfig) -> RegistryClient
   // Routes and retry rules below are v1. v2 routes and rules are in Management APIs.
-  // On v2, idempotencyKey parameters stay the caller's durable operation key
-  // but are not sent.
+  // On v2 preparation and submission, idempotencyKey parameters stay the caller's
+  // durable operation key but are not sent. RegisterAgent rejects a nonempty key.
 
 RegistryClient.registryUrl: string   // read-only; the base URL in use
 RegistryClient.api: "v1" | "v2"      // read-only; the selected management API
 
 RegistryClient.RegisterAgent(input: AgentRegistrationInput,
                              idempotencyKey?: string) -> AgentRegistration
-  // POST {baseUrl}/api/v1/agent. Accept only HTTP 201.
+  // v1: POST {baseUrl}/api/v1/agent. Accept only HTTP 201.
   // If supplied, send idempotencyKey as the Idempotency-Key header, not JSON.
+  // v2: POST {baseUrl}/v2/agent. Require domain; accept HTTP 201 or 200.
+  // Reject a nonempty idempotencyKey locally. No automatic creation retries.
   // Preserve creation facts before reading authenticated agent detail to obtain
   // publicationAuthority. See PublicationConfig and Registration Replay and Recovery.
   // Foundry Create/Active in 13 uses RegisterLiveAgent instead of this ordinary flow.
+
+RegistryClient.ListAgents(options?: ListAgentsOptions) -> AgentListResponse
+  // GET {baseUrl}/api/v1/agent on v1; GET {baseUrl}/v2/agent on v2.
+  // Omitted options request the first page with the server's default limit.
+  // See Agent Listing for wire mappings and pagination semantics.
 
 RegistryClient.GetOrganizationOnboarding() -> OrganizationOnboardingResponse
   // GET {baseUrl}/api/v1/org/onboarding with an organization API key or admin session.
@@ -592,6 +600,32 @@ Private keys stay in customer-controlled providers. Persistence, signing pause,
 acceptance/publication checks, activation, and restart follow the core
 [rotation contract](01-core-identity-manager.md#operational-key-rotation).
 
+#### Agent Listing
+
+`ListAgentsOptions` contains optional `Limit` and `Cursor` fields.
+`AgentListResponse` contains `Agents` (a list of `AgentListItem`) and
+`NextCursor`. Bindings use idiomatic casing for these common fields.
+
+| Common field | `v1` wire name | `v2` wire name |
+|---|---|---|
+| Options `Limit` | `limit` | `limit` |
+| Options `Cursor` | `cursor` | `next` |
+| Response `Agents` | `agents` | `agents` |
+| Response `NextCursor` | `next_cursor` | `next_token` |
+| Item `ID` | `id` | `stream_id` |
+| Item `Domain` | `domain` | `fqdn` |
+| Item `DomainDisplay` | `domain_display` | `fqdn_display` |
+| Item `Status` | `status` | `state` |
+| Item `CreatedAt` | `created_at` | `created_at` |
+| Item `Environment` | `environment` | Unset; not supplied |
+| Item `UpdatedAt` | `updated_at` | Unset; not supplied |
+
+`v2` listing defaults to registrations that have not ended. Identify rows by
+stream ID, not domain, because a reused name denotes a different registration.
+Pass `NextCursor` back as `Cursor` without decoding or modifying it. Each `v2`
+page is a fresh query, not part of a snapshot; registrations can change between
+pages. Do not infer environment or update time from other fields.
+
 #### Managed Operational Endpoints
 
 SDKs consume registry-established `kuUrl` and entity-signed TXT `ku`; they never
@@ -654,11 +688,12 @@ alone does not show that the server supports named create.
 #### AgentRegistrationInput
 
 Input for unified registration. Names below are language-neutral; bindings use
-idiomatic public names and serialize the exact JSON wire names shown.
+idiomatic public names. Except where noted, wire names and selector rules below
+apply to `v1`; `v2` differences are in [Management APIs](#management-apis).
 
 | Field | Wire name | Type | Required | Description |
 |-------|-----------|------|----------|-------------|
-| `domain` | `domain` | string | no | Exact agent FQDN requested. Hosting is resolved by the registry, not selected by this field. Mutually exclusive with `rootDomain`. |
+| `domain` | `domain` (`v1`), `fqdn` (`v2`) | string | `v2`: yes; `v1`: no | Exact agent FQDN requested. Reject omission locally on `v2`. Hosting is resolved by the registry, not selected by this field. Mutually exclusive with `rootDomain`. |
 | `governanceDomain` | `governance_domain` | string | no | Expected accountable governance identifier (`gi`). With no `domain`, also selects an authorized root as described below. It is not an arbitrary signer override. |
 | `rootDomain` | `root_domain` | string | no | Active delegated zone owned by the caller's organization under which the registry assigns a name. Not a zone ID. May be combined with `governanceDomain`. |
 | `publicKeyJwk` | `public_key` | JWK | conditional | Public signing key required whenever the registry assigns the name or manages the identity. Optional for a self-managed exact domain whose JWKS is verified externally. Private JWK members are forbidden. |
@@ -682,7 +717,7 @@ Managed Live remains the separate operation below.
 | Only `governanceDomain` | The registry's verified governance domain selects its configured production root. The caller's verified governance domain selects its single eligible active zone under that GI. Other organizations' GIs do not authorize access. |
 | No selectors | A public-key-only request generates a managed name under the configured sandbox root. Organization eligibility does not silently promote this default to production. |
 
-SDKs MUST accept public-key-only input, reject `domain` plus `rootDomain`,
+On `v1`, SDKs MUST accept public-key-only input, reject `domain` plus `rootDomain`,
 validate domain selectors and HTTPS capabilities URLs, and reject private JWK
 material before network I/O. An assigned name requires a public key. For an
 exact domain, the registry determines hosting and whether a key is required;
@@ -712,7 +747,8 @@ listed in the [server requirements](../known-foundry-server-requirements.md).
 
 ##### Registration Replay and Recovery
 
-Ordinary creation permits an omitted `Idempotency-Key`. Retry-safe callers supply
+On `v1`, ordinary creation permits an omitted `Idempotency-Key`.
+Retry-safe callers supply
 one as transport metadata; retries MUST retain the same key and complete request,
 including legacy selectors. SDKs MUST NOT automatically retry an unknown creation
 outcome without a key or use an assigned domain as replacement request input.
@@ -723,7 +759,8 @@ or `MANAGED_GOVERNANCE_UNAVAILABLE` response can leave an identity already creat
 Errors retain the request/key and any known creation facts, not a claim that no
 agent exists.
 
-Idempotency claims are scoped to the authenticated organization. Within retention,
+The keyed-recovery rules apply only to `v1`. Idempotency claims are scoped to
+the authenticated organization. Within retention,
 identical keyed retries address the original identity without resolving a new
 root, even after zone deactivation. Publication configuration is
 recomputed: stale or unverified managed governance returns 409
@@ -732,6 +769,21 @@ SDKs do not allocate another identity or silently replace saved publication
 configuration or trust policy. Changed input can return 422
 `IDEMPOTENCY_MISMATCH` or a preceding validation/authorization/infrastructure
 error; preserve the actual error and original key.
+
+On `v2`, ordinary creation requires a caller-supplied domain and no idempotency
+key. Accept HTTP 201 for creation or HTTP 200 for an identical-request replay
+while the registration is `PROVISIONING` with no chain head or pending entries,
+before ISSUANCE submission. Replay must retain the same FQDN, public key JWK
+(including `kid`), display name, and capabilities URL. The SDK does not retry
+creation automatically. After ISSUANCE submission, read status instead.
+
+This replay is not permanent idempotency: after cancellation or name reuse,
+another POST can create a new registration. Preserve the exact request, registry
+target, and any known creation facts, including `stream_id`, on failure. Compare
+any known stream ID with replay and status results before accepting recovery;
+a different ID denotes a replacement and MUST NOT overwrite the saved
+registration. Without a known stream ID, replay cannot prove it recovered the
+original registration.
 
 #### LiveAgentRegistrationInput
 
@@ -910,13 +962,16 @@ governance persistence also require server integration tests, not SDK coordinati
 
 | Case | Expectation |
 |------|-------------|
-| Key-only, exact-domain, root, and GI-selected creation | Correct wire selectors and returned domain/GI; no inferred hosting or injected legacy defaults. |
+| `v1` key-only, exact-domain, root, and GI-selected creation | Correct wire selectors and returned domain/GI; no inferred hosting or injected legacy defaults. |
 | Invalid inputs | Reject conflicting selectors, missing keys for assigned names, invalid URLs, and private JWK members, including nested JWKS material. |
 | Authenticated read or mutation returns a redirect, including to the same origin | Reject; no request or credential reaches the redirect target. |
 | Registry or discovery response carries unknown JSON members, including unknown readiness or authority values | Ignore the members; they never satisfy readiness or authority checks or authorize replacement. |
 | Invalid response or root/admission failure | Fail closed, preserve known creation facts and server errors, and make no fallback request. |
 | Supported existing selectors and managed Live | Preserve existing request behavior; Live still returns 202 provisioning, not ordinary 201 registration. |
-| Keyed ordinary replay, including stale GI or changed input | Preserve the original request/key and known identity; retain governance/mismatch errors without replacement allocation or cross-organization replay. |
+| `v1` keyed ordinary replay, including stale GI or changed input | Preserve the original request/key and known identity; retain governance/mismatch errors without replacement allocation or cross-organization replay. |
+| `v2` ordinary creation and pre-issuance replay | Reject omitted domain locally; serialize it as `fqdn`; accept 201 or 200 with the same complete request and no key or automatic retry. |
+| `v2` replay after cancellation or name reuse | Preserve known stream IDs; reject a different ID as recovery of the saved registration. |
+| `v2` listing | Map pagination and item fields as documented; leave environment and update time unset; identify rows by stream ID and treat pages as fresh queries. |
 | Foundry named Live create and durable operation recovery | [Server acceptance checks](../known-foundry-server-requirements.md#acceptance-checks) establish tenant isolation, atomic convergence and replay-expiry safety. Replacement is separately gated. |
 | Timeout or post-creation failure | Retain known facts for recovery; never imply that failure proves no identity exists. |
 
