@@ -19,11 +19,12 @@ Trust boundaries, from most to least trusted by the SDK:
 
 | Zone | Trusted for | Not trusted for |
 |---|---|---|
-| Integrator code and configuration | Policy: DNSSEC mode, trusted-entity allowlist, timeouts, injected resolver/transport/KMS | — (it is the principal) |
+| Integrator code and configuration | Policy: DNSSEC mode, trusted-entity allowlist, timeouts, injected resolver/transport/KMS, caller trust profiles for other operators' logs | — (it is the principal) |
 | Bundled trust roots (tlog public keys, witness keys) | Authenticity of `log.dnsid.*` checkpoints | Anything else |
+| Caller trust profiles (tlog policy, bundle signer keys) | Authenticity of checkpoints for the one exact `lr` scope and log prefix each profile names | Other logs; replacing a bundled root |
 | DNS answer for `_dnsid.<domain>` | Location of keys/status; record signature `sg` is verified against `ek` | Freshness beyond TTL; integrity unless DNSSEC-validated resolver injected |
 | JWKS / status hosts | Content, after TLS + host pinning + size caps | Availability; being non-malicious (they are the counterparty's) |
-| Registry / log | Signed evidence (incl. witness cosignatures inside checkpoints), checked against bundled roots | Anything unsigned |
+| Registry / log | Signed evidence (incl. witness cosignatures inside checkpoints), checked against bundled roots or caller trust profiles | Anything unsigned |
 | Counterparty input (JWT, HTTP signature, record text) | Nothing until fully parsed, bounded, and verified | Everything |
 
 **Privileged components:** none in the SDK. Private keys live in the integrator's file system (`~/.dnsid`,
