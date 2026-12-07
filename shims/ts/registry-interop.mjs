@@ -209,7 +209,7 @@ for (const req of requests) {
   try {
     results.push({ ok: true, ...(await ops[req.op](req)) });
   } catch (error) {
-    results.push({ ok: false, error: error.name ?? 'Error', code: error.code ?? error.cause?.code ?? null, replaced: error.code === 'registration_replaced', message: String(error.message ?? error) });
+    results.push({ ok: false, error: error.name ?? 'Error', code: error.code ?? error.cause?.code ?? null, replaced: error.registrationReplaced === true, message: String(error.message ?? error) });
   }
 }
 process.stdout.write(JSON.stringify(results));

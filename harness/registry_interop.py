@@ -120,7 +120,7 @@ def scenario(api: str, selection: str | None, url: str):
         step("status-cancelled", "registry_status", expect(ok=True, found=False), name="listed")
         step("cancel-retry", "registry_cancel", expect(ok=True), name="listed")
         register("register-replacement", "listed-2", both(registered, same_id("register-listed", equal=False)))
-        step("cancel-stale-id", "registry_cancel", expect(ok=False, replaced=True), name="listed")
+        step("cancel-stale-id", "registry_cancel", expect(ok=False, code="wrong_state", replaced=True), name="listed")
         step("status-replacement", "registry_status", both(expect(ok=True, found=True), same_id("register-replacement")),
              name="listed-2")
         step("cancel-replacement", "registry_cancel", expect(ok=True), name="listed-2")

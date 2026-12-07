@@ -92,9 +92,7 @@ func main() {
 			if errors.As(err, &apiErr) && apiErr.Code != "" {
 				out["code"] = apiErr.Code
 			}
-			// dnsid-go reports a replaced lifecycle target as a ValidationError over the registry's wrong_state.
-			var validation *dnsid.ValidationError
-			out["replaced"] = errors.As(err, &validation) && apiErr != nil && apiErr.Code == "wrong_state"
+			out["replaced"] = apiErr != nil && apiErr.RegistrationReplaced
 		} else {
 			out["ok"] = true
 		}
