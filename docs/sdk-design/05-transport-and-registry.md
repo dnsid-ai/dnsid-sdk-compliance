@@ -107,9 +107,9 @@ profiles, not DNSid protocol versions.
 An unknown value is an `ArgumentError`. `v2` requires an explicit `registryUrl`.
 The SDK never probes routes or falls back to the other API. The selection does not
 change verification, trust, public URLs, or OIDC issuers. The `v2` adapter
-implements the contract version the server reports as `info.version`; SDKs state
-that version in their compatibility documentation. From `0.3.0` on, the server
-changes `info.version` with every contract change.
+targets [Open DNSid Server contract `0.3.0`](https://github.com/dnsid-ai/server/blob/5b0c813a4f08e9ff03616c1eaa8e5d2e1ea439f8/api/openapi.yaml).
+SDKs state this source baseline in their compatibility documentation and do not
+negotiate it through `info.version`.
 
 Each API has one adapter behind the common `RegistryClient` operations and
 result types. The adapter owns routes, wire names, and outcome mapping.
@@ -135,12 +135,12 @@ generation; Foundry and other modules use this same error type.
 
 | Topic | `v2` rule |
 |---|---|
-| Creation | Require `domain` and `publicKeyJwk`, serialized as `fqdn` and `public_key`; reject omission locally with `ArgumentError` before network I/O. Optional `name` and `capabilitiesUrl` serialize as `display_name` and `capabilities_url`. Reject GI/root/zone/tier/environment selectors, metadata, and an idempotency key locally. `managed` is not sent; every `v2` registration is registry-managed, as `publicationAuthority` reports. Accept HTTP 201 or 200. Identical-request replay is limited to before ISSUANCE submission; no keyed replay or automatic creation retries. See [Registration Replay and Recovery](#registration-replay-and-recovery). The server refuses any other body member, and any undeclared query parameter on every route, with 400 `bad_request`. |
-| Result mapping | `id` is `stream_id`; `domain` is `fqdn`. `publicationConfig` comes from `record`: `v`, `gi`, `ku`, `ek`, `lr`, `su`, and `cu`; there is no `ka`. The SDK uses these URLs as given and never builds a key, status, or log URL from the server's path layout. `publicationAuthority` is `registry`. `registryStatus` is `state`; `ACTIVE` is ready, and `REVOKED` and `RETIRED` are terminal. `dnsPublished` is true when `dns` is `published`. `protocolStatus` comes from `state`, `last_transition_at`, and `revocation_reason`. |
-| Name reuse | The server reuses a name after its agent ends, with a new `stream_id`. Another creation POST after cancellation or name reuse can create a new registration. Preserve known stream IDs and compare them with recovery responses and reads: a different `stream_id` is a replacement, not this registration. |
-| Preparation | No `Idempotency-Key`. Issuance preparation returns the same bytes until the ISSUANCE is logged. Rotation preparation reserves nothing; the server checks the predecessor when it admits the signed bytes. |
+| Creation | Require `domain` and `publicKeyJwk`, serialized as `fqdn` and `public_key`; reject omission locally with `ArgumentError` before network I/O. Optional `name` and `capabilitiesUrl` serialize as `display_name` and `capabilities_url`. The `v2` capabilities URL uses printable ASCII; its 256-character limit is also 256 bytes. Reject a longer URL before network I/O; this limit does not apply to `v1`. Reject GI/root/zone/tier/environment selectors, metadata, and an idempotency key locally. `managed` is not sent; every `v2` registration is registry-managed, as `publicationAuthority` reports. Accept HTTP 201 or 200. Identical-request replay is limited to before ISSUANCE submission; no keyed replay or automatic creation retries. See [Registration Replay and Recovery](#registration-replay-and-recovery). The server refuses any other body member, and any undeclared query parameter on every route, with 400 `bad_request`. |
+| Result mapping | `id` is `stream_id`; `domain` is `fqdn`. `publicationConfig` comes from `record`: `v`, `gi`, `ku`, `ek`, `lr`, `su`, and `cu`; there is no `ka`. The SDK uses these URLs as given and never builds a key, status, or log URL from the server's path layout. `publicationAuthority` is `registry`. `registryStatus` is `state`; `ACTIVE` is ready, and `REVOKED` and `RETIRED` are terminal. `dnsPublished` is true when `dns` is `published`. `protocolStatus` comes from `state`, `last_transition_at`, and `revocation_reason`. Reject an unknown lifecycle state; adding a state is a breaking contract change. |
+| Name reuse | The server reuses a name after its agent ends, with a new `stream_id`. Another creation POST after cancellation or name reuse can create a new registration. Preserve known stream IDs and compare them with recovery responses and reads: a different `stream_id` is not the saved registration and MUST NOT overwrite it. |
+| Preparation | No `Idempotency-Key`. Prepared entries are the c2sp-tlog method's canonical JCS JSON envelopes. Parse and validate them by that method's rules, and return the exact bytes with only the method's signatures added. Issuance preparation returns the same bytes until the ISSUANCE is logged. Rotation preparation reserves nothing; the server checks the predecessor when it admits the signed bytes. |
 | Submission | No `Idempotency-Key`; the server deduplicates exact bytes. Outcomes map as in [`v2` Submission Outcomes](#v2-submission-outcomes). |
-| Lifecycle | Always send `stream_id` from the saved registration, so a retry cannot end a replacement. `reason` uses the specification's codes. Cancel applies only before the ISSUANCE is submitted, and deletes the registration; a retried cancel that answers 404 is done. A revoke before the ISSUANCE is submitted is 409 `wrong_state`; cancel instead. On 409 `wrong_state`, read the registration: another `stream_id` means the name was replaced. Return the registry error with its HTTP status and `wrong_state` code unchanged, and attach the read registration and `registrationReplaced`, true when its `stream_id` differs. Do not substitute an SDK-defined code or error class. If the read fails, return the registry error without these fields; the outcome stays unresolved. |
+| Lifecycle | Always send `stream_id` from the saved registration, so a retry cannot end a replacement. `reason` uses the specification's codes. Cancel applies only before the ISSUANCE is submitted, and deletes the registration; a retried cancel that answers 404 is done. A revoke before the ISSUANCE is submitted is 409 `wrong_state`; cancel instead. A `stream_id` that differs from the name's current stream returns 409 `stream_moved` before lifecycle-state checks. Return that HTTP status and code unchanged and set `registrationReplaced` to true without a status read. This SDK flag means the saved stream is not current, not that re-registration occurred: cancelling a newer registration can uncover an earlier one. Call `GetRegistration` explicitly if the current registration is needed. `wrong_state` reports a refused transition, not a stale stream, and needs no replacement-detection read. Do not substitute an SDK-defined code or error class. |
 | Errors | Every error is `{error, message}`; `error` is the code. `submission_busy` is 503 on every write route. A write can be applied after its connection drops at the server's write timeout, so read the registration before acting on a lost answer. |
 | Authorization | Bearer token; anonymous access only for an explicitly configured loopback server. |
 | OIDC | The server has no issuer. |
@@ -639,6 +639,12 @@ Pass `NextCursor` back as `Cursor` without decoding or modifying it. Each `v2`
 page is a fresh query, not part of a snapshot; registrations can change between
 pages. Do not infer environment or update time from other fields.
 
+The `v2` limit is 1–200 rows, with a default of 50. A page can hold fewer rows
+when the next would take the body past 1 MiB. A row larger than that is returned
+alone, so a page can still exceed a client's response-size limit. To read all
+registrations, continue until `NextCursor` is absent; a page shorter than `Limit`
+is not necessarily the last page.
+
 #### Managed Operational Endpoints
 
 SDKs consume registry-established `kuUrl` and entity-signed TXT `ku`; they never
@@ -794,9 +800,8 @@ This replay is not permanent idempotency: after cancellation or name reuse,
 another POST can create a new registration. Preserve the exact request, registry
 target, and any known creation facts, including `stream_id`, on failure. Compare
 any known stream ID with replay and status results before accepting recovery;
-a different ID denotes a replacement and MUST NOT overwrite the saved
-registration. Without a known stream ID, replay cannot prove it recovered the
-original registration.
+a different ID is not the saved registration and MUST NOT overwrite it. Without
+a known stream ID, replay cannot prove it recovered the original registration.
 
 #### LiveAgentRegistrationInput
 
@@ -984,7 +989,7 @@ governance persistence also require server integration tests, not SDK coordinati
 | `v1` keyed ordinary replay, including stale GI or changed input | Preserve the original request/key and known identity; retain governance/mismatch errors without replacement allocation or cross-organization replay. |
 | `v2` ordinary creation and pre-issuance replay | Reject omitted domain locally; serialize it as `fqdn`; accept 201 or 200 with the same complete request and no key or automatic retry. |
 | `v2` replay after cancellation or name reuse | Preserve known stream IDs; reject a different ID as recovery of the saved registration. |
-| `v2` listing | Map pagination and item fields as documented; leave environment and update time unset; identify rows by stream ID and treat pages as fresh queries. |
+| `v2` listing | Map pagination and item fields as documented; preserve a cursor even when the page is shorter than the requested limit; leave environment and update time unset; identify rows by stream ID and treat pages as fresh queries. |
 | Foundry named Live create and durable operation recovery | [Server acceptance checks](../known-foundry-server-requirements.md#acceptance-checks) establish tenant isolation, atomic convergence and replay-expiry safety. Replacement is separately gated. |
 | Timeout or post-creation failure | Retain known facts for recovery; never imply that failure proves no identity exists. |
 
@@ -1027,6 +1032,13 @@ saved stream with that same index. A logged rotation response must report
 `key_id` equal to the saved entry's `new_ku.kid`. Invalid acceptance facts yield
 `indeterminate`.
 
+Every `chain_head` MUST include a lowercase hex SHA-256 `entry_hash`; a missing
+or malformed hash is an invalid response, not evidence that the bytes were not
+accepted. An entry accepted with 202 or 200 remains in the registry's journal
+until it is in the log. A name registers again only once all entries of its
+previous registration are logged. These guarantees support pending/head
+reconciliation; a single status read's absence is not proof of rejection.
+
 | `v2` answer | Common result |
 |---|---|
 | 200 `logged`, matching `entry_hash` | `accepted`, with `index`, `event_ref` as the final reference, and `key_id` for a rotation |
@@ -1034,7 +1046,8 @@ saved stream with that same index. A logged rotation response must report
 | 2xx with a missing or different `entry_hash`, invalid acceptance facts, or another `state` | `indeterminate` |
 | 503 `submission_busy` or `tlog_unavailable`, other 5xx, timeout, or lost response | `indeterminate` |
 | 409 `wrong_state` | `indeterminate`: the bytes can already be in the log behind a later entry |
-| 422 `invalid_entry`, `preparation_mismatch`, or `signature_invalid` | `rejected` for these bytes, if the registration still has the saved `stream_id` |
+| 409 `stream_moved` | `indeterminate`: the saved stream is not the name's current stream; resolve the saved bytes from their original stream |
+| 422 `invalid_entry`, `preparation_mismatch`, or `signature_invalid` | `rejected` for these bytes without a follow-up status read; when the entry's `lr` parses, the server checks for a different stream first and reports it as `stream_moved`. An unparseable `lr` is still a rejection of those bytes. |
 
 The adapter's `SubmitPreparedEvent` takes the saved `stream_id` from the
 identity's saved `lr` and uses the caller's `search` of that stream's verified
@@ -1042,8 +1055,8 @@ history. Before every submission attempt, including the first, it reads the
 registration and applies the first rule that matches. The same rules follow
 `submitting` or `indeterminate` outcomes; no other registry operation is added:
 
-1. A different `stream_id`: the name was registered again. Resolve the saved
-   bytes from the saved stream. A 422 for them is not a rejection.
+1. A different `stream_id`: the saved registration is not current. Resolve the
+   saved bytes from the saved stream; do not submit them to the current registration.
 2. The read is HTTP 404 with `error: not_found`: the registration was cancelled
    before its ISSUANCE was submitted. The result is `rejected` with `errorCode`
    `not_found`; the operation is terminal. Other read failures do not establish
