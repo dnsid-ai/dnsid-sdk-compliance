@@ -25,7 +25,7 @@ PROJECT = "dnsid-registry-interop"
 IMAGES = {
     "v1": "ghcr.io/identity-digital/dnsid-local-registry@sha256:aa6c295e87f8ccd0d684d0c1cdcd9b49963da9c84d72c5daa5df8d067f0e9924",
     # shortcut: floats with the server's main branch, pin a sha-<commit> digest once the image is published.
-    "v2": "ghcr.io/dnsid-ai/server:main",
+    "v2": "ghcr.io/dnsid-ai/server:dev",
 }
 ZONES = {"v1": "dev.dnsid.test", "v2": "test"}
 POLICY_PATHS = {"v1": "/dnsid-policy", "v2": "/tlog/dnsid-policy"}
