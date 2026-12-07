@@ -24,8 +24,8 @@ COMPOSE = ROOT / "registry" / "compose.yaml"
 PROJECT = "dnsid-registry-interop"
 IMAGES = {
     "v1": "ghcr.io/identity-digital/dnsid-local-registry@sha256:aa6c295e87f8ccd0d684d0c1cdcd9b49963da9c84d72c5daa5df8d067f0e9924",
-    # dnsid-ai/server sha-9101bc3 (main after #255).
-    "v2": "ghcr.io/dnsid-ai/server@sha256:f4c39c7bb0676ca30d7f858571459cc3f66a1cdcc79b972a557ae7229420a975",
+    # dnsid-ai/server sha-5b0c813, contract 0.3.0.
+    "v2": "ghcr.io/dnsid-ai/server@sha256:1c7447462b9a2cec10fbcee42b4b125a558bf4b668df013fbcfd4c9d809bd325",
 }
 ZONES = {"v1": "dev.dnsid.test", "v2": "test"}
 POLICY_PATHS = {"v1": "/dnsid-policy", "v2": "/tlog/dnsid-policy"}
@@ -120,7 +120,7 @@ def scenario(api: str, selection: str | None, url: str):
         step("status-cancelled", "registry_status", expect(ok=True, found=False), name="listed")
         step("cancel-retry", "registry_cancel", expect(ok=True), name="listed")
         register("register-replacement", "listed-2", both(registered, same_id("register-listed", equal=False)))
-        step("cancel-stale-id", "registry_cancel", expect(ok=False, code="wrong_state", replaced=True), name="listed")
+        step("cancel-stale-id", "registry_cancel", expect(ok=False, code="stream_moved", replaced=True), name="listed")
         step("status-replacement", "registry_status", both(expect(ok=True, found=True), same_id("register-replacement")),
              name="listed-2")
         step("cancel-replacement", "registry_cancel", expect(ok=True), name="listed-2")
