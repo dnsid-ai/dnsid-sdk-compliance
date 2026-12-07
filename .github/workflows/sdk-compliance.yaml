@@ -8,10 +8,13 @@ name: SDK Compliance (reusable)
 # branch. Pre-existing failures do not block — they show in the
 # summary as the current compliance %. If base-ref is omitted, the gate is
 # simply "zero failures". Entity naming is checked strictly on the head, not ratcheted.
+# The registry-interop job runs the head against live v1 and v2 registries and must
+# pass outright; the caller grants it packages: read to pull the internal v2 image.
 #
 # Caller (in dnsid-<sdk>/.github/workflows/compliance.yaml):
 #   jobs:
 #     compliance:
+#       permissions: { contents: read, issues: write, packages: read }
 #       uses: dnsid-ai/dnsid-sdk-compliance/.github/workflows/sdk-compliance.yaml@main
 #       with:
 #         sdk: py
@@ -248,3 +251,49 @@ jobs:
             gh api --method POST "repos/$PR_REPOSITORY/issues/$PR_NUMBER/comments" \
               -F body=@comment.md >/dev/null
           fi
+
+  registry-interop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read # Pull the internal v2 server image with this run's token.
+    steps:
+      - name: Check out compliance harness
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: dnsid-ai/dnsid-sdk-compliance
+          persist-credentials: false
+
+      - name: Check out SDK (head)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: dnsid-ai/dnsid-${{ inputs.sdk }}
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+          path: sdk-head
+
+      - if: inputs.sdk == 'go'
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.26.10"
+      - if: inputs.sdk == 'ts'
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22.23.4"
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v9.0.0 (no floating major tag published)
+
+      - name: Log in to GHCR
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Run registry interop (head)
+        run: ci/registry-one.sh "${{ inputs.sdk }}" "$GITHUB_WORKSPACE/sdk-head" report-registry.md
+
+      - name: Publish report to job summary
+        if: always()
+        run: cat report-registry.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo "_No registry interop report._" >> "$GITHUB_STEP_SUMMARY"
