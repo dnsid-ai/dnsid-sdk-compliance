@@ -606,8 +606,9 @@ a receipt whose exact entry hash does not match the submitted bytes.
 The adapter preserves structured failure semantics. A non-2xx response becomes
 a typed `indeterminate`/`rejected` `SubmissionResult` or a typed
 `RegistrySubmissionError`, never a generic failure or a successful result. Both
-representations retain the registry error code and whether the same bytes are
-retryable. On `v1`, busy, indeterminate, timeout, and unknown transport outcomes
+representations retain the registry error code, whether the same bytes are
+retryable, and any underlying request, parse, or history-verification cause.
+On `v1`, busy, indeterminate, timeout, and unknown transport outcomes
 retry only the identical persisted entry with the same idempotency key. On `v2`,
 the adapter follows them as in
 [05's `v2` Submission Outcomes](05-transport-and-registry.md#v2-submission-outcomes)
@@ -650,7 +651,11 @@ The SDK preserves the exact signed entry bytes and idempotency key for recovery
 and MUST NOT activate a new key or advance local state as accepted on that basis.
 On every accepted response, including the first attempt, the SDK verifies `entryHash`
 against the exact submitted bytes before activating a new key or advancing local
-state.
+state. On `v2`, direct responses, status reads, and history-search results also
+follow [05's acceptance validation](05-transport-and-registry.md#v2-submission-outcomes):
+the index is nonnegative, the final reference matches the saved stream and index,
+and rotation acceptance identifies the saved new key. Invalid acceptance facts
+remain indeterminate.
 
 If an authorized event with invalid chain fields is nevertheless included, the
 stream is in terminal verification failure. Neither the registry nor an SDK
