@@ -379,7 +379,7 @@ base64url; timestamps are RFC 3339 UTC.
 |---|---|
 | `schemaVersion`, `phase` | `1`; `creation-pending`, `identity-known`, `proof-pending`, `issuance-accepted`, or `complete`. |
 | `registryUrl`, `organizationId`, `name` | Operation key. |
-| `api` | `v1`. Absent in records written before `v2` support; read as `v1`. Another value is rejected. |
+| `registryApi` | `v1`. Absent in records written before `v2` support; read as `v1`. Another value is rejected. |
 | `governanceId`, `logTrust` | Resolved expected bindings, using 12's names. |
 | `keySource`, `currentKeySource` | Non-secret provider reference; current reference after rotation if different. |
 | `initialPublicKey`, `currentPublicKey` | Initial JWK; current JWK after verified rotation if different. |
@@ -389,6 +389,10 @@ base64url; timestamps are RFC 3339 UTC.
 | `proof` | Exact challenge, signature request, and latest outcome. |
 | `publicationConfig`, `oidcIssuerUrl`, `entityPublicKey` | Publication snapshot, issuer, and entity public JWK. |
 | `issuance` | Prepared and completed bytes, `entryHash`, submission state (per 11), log reference and index, acceptance facts. |
+
+The outer `registryUrl` is required. Older nested `issuance` records may inherit
+it when their URL is absent; a missing nested `registryApi` means `v1`. Reject
+conflicting bindings.
 
 `proof-pending` lasts until the proof outcome is saved. `identity-known` covers a
 saved ID and domain with no unsettled proof, including ISSUANCE preparation and

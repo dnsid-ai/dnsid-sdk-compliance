@@ -146,10 +146,12 @@ generation; Foundry and other modules use this same error type.
 | OIDC | The server has no issuer. |
 
 Every `RegistryClient`, including an injected or wrapped one, reports its
-`registryUrl` and `api`. Saved registrations and managed operations store them,
-and resume refuses a record that lacks `registryUrl` or a client with another URL
-or API before any request. A record without `api` predates `v2` support and
-resumes as `v1`; `v2` records always store `api`.
+`registryUrl` and `api`. Saved registrations and managed operations persist these
+as `registryUrl` and `registryApi`. A missing `registryApi` means `v1`. A legacy
+`v1` managed operation without `registryUrl` may inherit the supplied `v1`
+client's URL. Saved bindings must match the client before any request; `v2`
+records require both bindings explicitly. Foundry recovery still requires the
+outer `registryUrl` as specified in [13](13-known-foundry.md#portable-recovery-document).
 
 ### Unified Registration
 
@@ -600,6 +602,17 @@ Private keys stay in customer-controlled providers. Persistence, signing pause,
 acceptance/publication checks, activation, and restart follow the core
 [rotation contract](01-core-identity-manager.md#operational-key-rotation).
 
+`RegistryRevocationReason` maps to wire reasons as follows:
+
+| Common reason | `v1` | `v2` |
+|---|---|---|
+| `owner_request` | `owner_request` | `cessationOfOperation` |
+| `key_compromise` | `key_compromise` | `keyCompromise` |
+| `policy_violation` | `policy_violation` | `policyViolation` |
+| `superseded` | Unsupported | `superseded` |
+
+`v1` rejects `superseded` locally before network I/O.
+
 #### Agent Listing
 
 `ListAgentsOptions` contains optional `Limit` and `Cursor` fields.
@@ -993,8 +1006,9 @@ Result of a registry-managed DNS TXT publication workflow.
 
 Typed failure from prepared-event submission. A binding may instead normalize a
 structured non-2xx response to the equivalent typed indeterminate or rejected
-`SubmissionResult`; both surfaces preserve the registry's stable `errorCode`
-and retry classification. An error object additionally carries the HTTP status
+`SubmissionResult`; both surfaces preserve the registry's stable `errorCode`,
+retry classification, and any underlying request, parse, or history-verification
+cause. An error object additionally carries the HTTP status
 and a `retrySameEntry` flag. On `v1`, `TLOG_SUBMISSION_BUSY` and
 `TLOG_SUBMISSION_INDETERMINATE` require retrying the identical `entryBytes`
 with the same idempotency key. On `v2`, `submission_busy` is `indeterminate` and
@@ -1008,28 +1022,32 @@ indeterminate and MUST NOT cause a replacement event to be created.
 
 The `v2` adapter maps each submission answer to the common result. A matching
 `entry_hash` is the lowercase hex SHA-256 of the exact submitted bytes.
+Acceptance also requires a nonnegative integer `index` and an `event_ref` in the
+saved stream with that same index. A logged rotation response must report
+`key_id` equal to the saved entry's `new_ku.kid`. Invalid acceptance facts yield
+`indeterminate`.
 
 | `v2` answer | Common result |
 |---|---|
 | 200 `logged`, matching `entry_hash` | `accepted`, with `index`, `event_ref` as the final reference, and `key_id` for a rotation |
 | 202 `queued`, matching `entry_hash` | `submitting`: the server holds the bytes and appends them itself |
-| 2xx with a missing or different `entry_hash`, or another `state` | `indeterminate` |
+| 2xx with a missing or different `entry_hash`, invalid acceptance facts, or another `state` | `indeterminate` |
 | 503 `submission_busy` or `tlog_unavailable`, other 5xx, timeout, or lost response | `indeterminate` |
 | 409 `wrong_state` | `indeterminate`: the bytes can already be in the log behind a later entry |
 | 422 `invalid_entry`, `preparation_mismatch`, or `signature_invalid` | `rejected` for these bytes, if the registration still has the saved `stream_id` |
 
 The adapter's `SubmitPreparedEvent` takes the saved `stream_id` from the
 identity's saved `lr` and uses the caller's `search` of that stream's verified
-history. It applies these rules itself; no other registry operation is added.
-To follow `submitting` or `indeterminate`, read
-the registration, as the server asks clients to do instead of resubmitting, and
-apply the first rule that matches:
+history. Before every submission attempt, including the first, it reads the
+registration and applies the first rule that matches. The same rules follow
+`submitting` or `indeterminate` outcomes; no other registry operation is added:
 
 1. A different `stream_id`: the name was registered again. Resolve the saved
    bytes from the saved stream. A 422 for them is not a rejection.
-2. The read is 404: the registration was cancelled before its ISSUANCE was
-   submitted. The result is `rejected` with `errorCode` `not_found`; the
-   operation is terminal.
+2. The read is HTTP 404 with `error: not_found`: the registration was cancelled
+   before its ISSUANCE was submitted. The result is `rejected` with `errorCode`
+   `not_found`; the operation is terminal. Other read failures do not establish
+   absence or permit submission.
 3. The saved `entry_hash` is in `pending_entries`: still `submitting`.
 4. `chain_head.entry_hash` is the saved hash: `accepted` at `chain_head.index`
    and `chain_head.event_ref`.
@@ -1038,8 +1056,11 @@ apply the first rule that matches:
 6. Otherwise the server did not take the bytes: send the identical bytes again.
 
 To resolve from the saved stream, search its verified lifecycle history for the
-exact bytes. Found bytes are `accepted` at that index. Without a `search`, or
-when the bytes are not found, the result stays `indeterminate`: keep the bytes
+exact bytes. Validate the search result's state, exact entry hash, index, and
+final reference against the same acceptance rules before reporting `accepted`.
+When status or verified history establishes rotation acceptance, derive `keyId`
+from the saved entry's `new_ku.kid`. Without a `search`, or when the bytes are not
+found, the result stays `indeterminate`: keep the bytes
 and signing paused, and do not resubmit or prepare a new event. Leaving this
 state is an application or operator decision outside the SDK, such as
 revocation and reissuance.
