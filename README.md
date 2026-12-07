@@ -44,6 +44,7 @@ CI checks all five main branches and gates SDK PR heads strictly on this rule.
 dnsid-sdk-compliance/
 ├── fixtures/          # YAML test vectors, one file per suite
 ├── harness/           # loads YAML plus the shared lifecycle JSON vectors
+├── registry/          # live v1/v2 registry stack for registry_interop.py
 ├── shims/
 │   ├── go/            # CLI shim around dnsid-go (built by make; uses go.work
 │   │                  #   to test the local checkout, not the published module)
@@ -230,6 +231,7 @@ name: Compliance
 on: pull_request
 jobs:
   compliance:
+    permissions: { contents: read, issues: write, packages: read }
     uses: dnsid-ai/dnsid-sdk-compliance/.github/workflows/sdk-compliance.yaml@main
     with:
       sdk: py                 # go | ts | py
@@ -252,6 +254,44 @@ runs the complete harness and deterministic C2SP matrix against all three SDK
 main branches on every pull request, after changes land on `main`, on manual
 dispatch, and daily. This repository owns that workflow because it owns the
 canonical fixtures and harness being validated.
+
+## Registry server interop
+
+`make registry-interop` runs each SDK against live registries: the v1 local
+registry (`ghcr.io/identity-digital/dnsid-local-registry`, public) and the open
+server (`ghcr.io/dnsid-ai/server`, internal). The images are set in
+`harness/registry_interop.py` and can be overridden with `DNSID_V1_IMAGE` and
+`DNSID_V2_IMAGE`. Pulling the v2 image needs `docker login ghcr.io` with an
+account that can read the package, or a locally built image
+(`make image` in the server checkout, then `DNSID_V2_IMAGE=dnsid-server:dev`).
+No server source checkout is used.
+
+Each run starts [`registry/compose.yaml`](registry/compose.yaml) for one API:
+the registry, CoreDNS with the registry's zones, and a proxy published on host
+loopback. The proxy serves the public HTTPS URLs on port 443 with test
+certificates and the management API on port 18080. For agents named `lost-*`
+it drops the first response to each distinct lifecycle POST after the registry
+applies it, and it records every management request. One SDK shim process then
+runs the shared scenario in order: registration and replay, managed issuance and
+key rotation with lost responses and resumption, verified DNS/TLS publication,
+JWS signing, retirement with a lost response, revocation, listing with one-row
+pages, a wrong API selection, and on v2 cancellation and stale-ID protection.
+The harness checks the facts each shim reports and the recorded requests: v1
+retries the same bytes with one `Idempotency-Key`, v2 never sends that header and
+resolves a lost response through status without resending, and a wrong API
+selection sends one request with no fallback.
+
+v1 runs twice: with API selection omitted, where saved issuance and rotation
+records lose their registry binding before they resume, as records written
+before the registry API selector do; and with an explicit `v1`. The shims are
+`shims/go/registryinterop`, `shims/ts/registry-interop.mjs` and
+`harness/registry_py.py`. The scenario does not cover v1 client-controlled
+publication, Live/Foundry, OIDC, or production authentication.
+
+The reusable PR workflow runs this for the PR head in a separate
+`registry-interop` job that must pass. Callers must grant `packages: read`.
+The package's Manage Actions access settings must give read access to this
+repository and to each SDK repository.
 
 ## What a compliant result means
 

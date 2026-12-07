@@ -1,0 +1,7 @@
+# Local v1 registry configuration; agents are registered through the API.
+zone: dev.dnsid.test
+defaults:
+  registryUrl: https://registry.dev.dnsid.test
+  jwksPath: /.well-known/jwks.json
+  statusPath: /.well-known/status.json
+agents: {}

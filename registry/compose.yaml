@@ -1,0 +1,73 @@
+# One registry, its DNS and a TLS/management proxy, published on host loopback
+# for SDKs running on the host. harness/registry_interop.py starts one profile
+# (v1 or v2) per run and removes it, volume included, afterwards.
+services:
+  registry-v1:
+    profiles: [v1]
+    image: ${DNSID_V1_IMAGE:?}
+    command: [local-registry, serve, --config, /etc/dnsid/config.yaml, --state, /state, --listen, "0.0.0.0:8080"]
+    environment:
+      DNSID_LOCAL_PROXY_ADDR: proxy:443
+    volumes:
+      - data:/state
+      - ./v1.yaml:/etc/dnsid/config.yaml:ro
+    networks: { default: { aliases: [registry] } }
+    healthcheck: &health
+      test: [CMD, wget, -qO-, http://127.0.0.1:8080/health]
+      interval: 1s
+      retries: 60
+
+  dns-v1:
+    profiles: [v1]
+    image: coredns/coredns:1.13.1@sha256:9b9128672209474da07c91439bf15ed704ae05ad918dd6454e5b6ae14e35fee6
+    # The registry writes this Corefile and its zones, with every name at 127.0.0.1.
+    command: [-conf, /state/coredns/host.Corefile]
+    volumes:
+      - data:/state:ro
+    ports: &dns-ports
+      - 127.0.0.1:${DNSID_DNS_PORT:-15353}:53/udp
+      - 127.0.0.1:${DNSID_DNS_PORT:-15353}:53/tcp
+    depends_on:
+      registry-v1: { condition: service_healthy }
+
+  registry-v2:
+    profiles: [v2]
+    image: ${DNSID_V2_IMAGE:?}
+    command: [dnsid-server, serve, --config, /etc/dnsid/config.yaml]
+    volumes:
+      - data:/data
+      - ./v2.yaml:/etc/dnsid/config.yaml:ro
+    networks: { default: { aliases: [registry] } }
+    healthcheck: *health
+
+  dns-v2:
+    profiles: [v2]
+    image: coredns/coredns:1.13.1@sha256:9b9128672209474da07c91439bf15ed704ae05ad918dd6454e5b6ae14e35fee6
+    command: [-conf, /etc/coredns/Corefile]
+    volumes:
+      - data:/data:ro
+      - ./Corefile.v2:/etc/coredns/Corefile:ro
+    ports: *dns-ports
+    depends_on:
+      registry-v2: { condition: service_healthy }
+
+  proxy:
+    image: node:24@sha256:cc20f01f0ea153efb1ec65804424f45637920784bba93874171d228c386fcb5f
+    command: [node, /proxy/proxy.mjs]
+    environment:
+      DNSID_API: ${DNSID_API:?}
+    volumes:
+      - ./proxy.mjs:/proxy/proxy.mjs:ro
+      - data:/state:ro
+      - ${DNSID_CERT_DIR:?}:/certs:ro
+    # The registry creates the shared volume first, so v2's /data keeps its owner.
+    depends_on:
+      registry-v1: { condition: service_healthy, required: false }
+      registry-v2: { condition: service_healthy, required: false }
+    ports:
+      # Public URLs carry no port, so TLS must be on 443.
+      - 127.0.0.1:443:443
+      - 127.0.0.1:${DNSID_MGMT_PORT:-18080}:8081
+
+volumes:
+  data:

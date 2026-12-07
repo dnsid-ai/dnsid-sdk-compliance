@@ -17,6 +17,7 @@ compliance = yaml.safe_load((workflows / "sdk-compliance.yaml").read_text())
 assert compliance["jobs"]["compliance"]["permissions"] == {"contents": "read"}
 assert compliance["jobs"]["comment"]["permissions"] == {"issues": "write"}
 assert compliance["jobs"]["comment"]["needs"] == "compliance"
+assert compliance["jobs"]["registry-interop"]["permissions"] == {"contents": "read", "packages": "read"}
 assert "always()" in compliance["jobs"]["comment"]["if"]
 assert all("GH_TOKEN" not in step.get("env", {}) for step in compliance["jobs"]["compliance"]["steps"])
 assert all(

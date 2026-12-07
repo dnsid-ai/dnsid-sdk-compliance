@@ -1,0 +1,11 @@
+. {
+  errors
+  hosts {
+    127.0.0.1 registry.test
+    fallthrough
+  }
+  auto {
+    directory /data/zones db\.(.*) {1}
+    reload 1s
+  }
+}

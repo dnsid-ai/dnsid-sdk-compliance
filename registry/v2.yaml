@@ -1,0 +1,17 @@
+# Agent names CNAME to registry.test, which Corefile.v2 answers with 127.0.0.1.
+listen: 0.0.0.0:8080
+data: /data
+zone: test
+entity: registry.test
+external_url: https://registry.test
+resume_interval: 100ms
+auth:
+  name: anonymous
+store:
+  name: sqlite
+dns:
+  name: zonefile
+tlog:
+  name: tessera
+  config:
+    scope: testnet
