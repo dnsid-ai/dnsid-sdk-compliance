@@ -24,8 +24,8 @@ COMPOSE = ROOT / "registry" / "compose.yaml"
 PROJECT = "dnsid-registry-interop"
 IMAGES = {
     "v1": "ghcr.io/identity-digital/dnsid-local-registry@sha256:aa6c295e87f8ccd0d684d0c1cdcd9b49963da9c84d72c5daa5df8d067f0e9924",
-    # shortcut: floats with the server's main branch, pin a sha-<commit> digest once the image is published.
-    "v2": "ghcr.io/dnsid-ai/server:dev",
+    # dnsid-ai/server sha-9101bc3 (main after #255).
+    "v2": "ghcr.io/dnsid-ai/server@sha256:f4c39c7bb0676ca30d7f858571459cc3f66a1cdcc79b972a557ae7229420a975",
 }
 ZONES = {"v1": "dev.dnsid.test", "v2": "test"}
 POLICY_PATHS = {"v1": "/dnsid-policy", "v2": "/tlog/dnsid-policy"}
