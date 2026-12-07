@@ -109,6 +109,8 @@ jobs:
           if-no-files-found: ignore
 
   registry-interop:
+    # Fork PRs must not reach the internal image; same-repo authors can already read it.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -155,10 +157,15 @@ jobs:
 
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
 
-      - name: Log in to GHCR
+      - name: Pull the v2 server image
         env:
           GHCR_TOKEN: ${{ github.token }}
-        run: echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        run: |
+          image="$(python3 -c 'import sys; sys.path.insert(0, "harness"); from registry_interop import IMAGES; print(IMAGES["v2"])')"
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker pull "$image"
+          # Log out before any SDK install or build, so their scripts cannot read the token.
+          docker logout ghcr.io
 
       - name: Run registry interop
         run: |

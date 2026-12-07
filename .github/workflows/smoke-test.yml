@@ -23,6 +23,7 @@ permissions:
   contents: read
   issues: write
   pull-requests: write
+  packages: read # The reusable workflow's registry-interop job pulls the internal v2 server image.
 
 jobs:
   smoke:
