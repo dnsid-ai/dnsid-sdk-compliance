@@ -556,12 +556,12 @@ These are low-level transport parameters. On `v1`, the idempotency key is
 required and validated before network I/O. On `v2`, it may be omitted; any
 supplied value is ignored, not validated, and never sent. The exact argument
 rules are in [05's prepared-operation contract](05-transport-and-registry.md#prepared-operation-acceptance-cases).
-Managed issuance and rotation require the stable durable `operationId` defined
-by the [managed lifecycle contract](05-transport-and-registry.md#managed-lifecycle-operation-contract)
-on both APIs. It identifies the local operation, not a server deduplication key.
-A transport `idempotencyKey` is additionally required on `v1`; it is not required
-in `v2` recovery state. Persisted signed bytes and all existing recovery checks
-remain required.
+Managed issuance and rotation retain the existing saved `idempotencyKey` on
+both APIs under the
+[managed lifecycle contract](05-transport-and-registry.md#managed-lifecycle-operation-contract).
+On `v2`, it identifies only the local operation and MUST NOT be sent. These
+workflows do not require an additional operation-identifier parameter or saved
+field. Persisted signed bytes and all existing recovery checks remain required.
 
 On `v2`, the managed coordinator passes a
 [`SubmissionSearch`](05-transport-and-registry.md#submissionsearch) built from
@@ -658,9 +658,9 @@ replayed submissions and uses structured non-2xx errors for busy, rejected, and
 indeterminate outcomes. Other adapters may return the full state union directly,
 but callers apply the same retry rules in either representation. A successful
 HTTP response with `pending` or `submitting` is incomplete, not acceptance.
-The SDK preserves the exact signed entry bytes and `operationId` for recovery,
-including the transport `idempotencyKey` on `v1`, and MUST NOT activate a new key
-or advance local state as accepted on that basis.
+The SDK preserves the exact signed entry bytes and existing `idempotencyKey`
+for recovery on both APIs; only `v1` sends the key as transport metadata. It
+MUST NOT activate a new key or advance local state as accepted on that basis.
 On every accepted response, including the first attempt, the SDK verifies `entryHash`
 against the exact submitted bytes before activating a new key or advancing local
 state. On `v2`, direct responses, status reads, and history-search results also

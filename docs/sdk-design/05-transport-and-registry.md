@@ -360,7 +360,6 @@ migration therefore has one durable coordinator and exactly one retry owner.
 
 ```
 TYPE LifecycleOperation
-  operationId: string             // stable local operation identity on both APIs
   identityInstanceId: string
   domain: string
   operationType: issuance | key_rotation | revocation | retirement | migration
@@ -370,7 +369,7 @@ TYPE LifecycleOperation
   preparedEntryBytes?: bytes
   completedEntryBytes?: bytes
   entryHash?: string
-  idempotencyKey?: string         // v1 transport key; required for prepared-event submission on v1
+  idempotencyKey: string          // stable recovery key on both APIs; transport metadata only on v1
   registryUrl: string
   registryApi: v1 | v2
   submissionState?: prepared | submitting | indeterminate | accepted | rejected
@@ -389,15 +388,14 @@ entry bytes and idempotency key. On `v2`, it follows the outcome as in [`v2`
 Submission Outcomes](#v2-submission-outcomes). Once submission may have begun,
 it never regenerates timestamps, signatures, or chain metadata. On `v1`, an
 idempotency key reused with different bytes is rejected. On both APIs, managed
-issuance and rotation require a stable durable `operationId` and retain the exact
-signed bytes for recovery. `operationId` identifies the local operation and MUST
-remain unchanged through retries and recovery. On `v1`, `idempotencyKey` is
-separate required transport metadata for prepared-event submission; it MAY have
-the same value as `operationId`. A `v2` record requires `operationId` but does not
-require `idempotencyKey`, and the adapter MUST NOT send an `Idempotency-Key`
-header. Making the low-level `v2` parameter optional does not make managed
-persistence or operation identity optional. Expired preparations may be replaced
-only under [11's durable reclaimability
+issuance and rotation retain the existing `idempotencyKey` as the stable local
+operation identifier, together with the exact signed bytes. The key MUST remain
+unchanged through retries and recovery. Only `v1` sends it as transport metadata;
+`v2` MUST NOT send an `Idempotency-Key` header. No additional caller parameter or
+persisted operation-identifier field is required. Otherwise valid saved records
+MUST remain recoverable without adding one. Making the low-level `v2` parameter
+optional does not make managed persistence or its existing recovery key optional.
+Expired preparations may be replaced only under [11's durable reclaimability
 rules](11-c2sp-tlog-binding.md#submission-and-idempotency).
 
 Protocol status and convergence are reported separately. Revocation can return
@@ -644,8 +642,8 @@ acceptance/publication checks, activation, and restart follow the core
 | Any prepared-event operation on `v1` with a valid key | Send that exact key as `Idempotency-Key`. |
 | Any prepared-event operation on `v2` with an omitted or empty key | No idempotency argument error; perform the operation under the existing v2 rules without an `Idempotency-Key` header. |
 | Any prepared-event operation on `v2` with a supplied key, including one invalid for `v1` | Ignore the key; do not validate or send it. |
-| Managed issuance or rotation on `v2`, including recovery, with `operationId` but no `idempotencyKey` | Valid recovery state when all other required fields are present. Retain `operationId`, saved registry/stream/key bindings, and exact signed bytes; apply existing registration/history reconciliation. |
-| Managed issuance or rotation on either API without `operationId` | Reject before submission; a transport idempotency key does not replace durable operation identity. |
+| Managed issuance or rotation on `v2`, including recovery | Retain the existing saved `idempotencyKey` as the local operation identifier, registry/stream/key bindings, and exact signed bytes; apply existing registration/history reconciliation without sending the key. |
+| Otherwise valid managed recovery record with its existing idempotency key but no separate operation-identifier field | Recover without adding a field or migrating the record. |
 
 #### Agent Listing
 
