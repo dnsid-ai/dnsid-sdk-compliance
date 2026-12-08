@@ -138,8 +138,8 @@ generation; Foundry and other modules use this same error type.
 | Creation | Require `domain` and `publicKeyJwk`, serialized as `fqdn` and `public_key`; reject omission locally with `ArgumentError` before network I/O. Optional `name` and `capabilitiesUrl` serialize as `display_name` and `capabilities_url`. The `v2` capabilities URL uses printable ASCII; its 256-character limit is also 256 bytes. Reject a longer URL before network I/O; this limit does not apply to `v1`. Reject GI/root/zone/tier/environment selectors, metadata, and an idempotency key locally. `managed` is not sent; every `v2` registration is registry-managed, as `publicationAuthority` reports. Accept HTTP 201 or 200. Identical-request replay is limited to before ISSUANCE submission; no keyed replay or automatic creation retries. See [Registration Replay and Recovery](#registration-replay-and-recovery). The server refuses any other body member, and any undeclared query parameter on every route, with 400 `bad_request`. |
 | Result mapping | `id` is `stream_id`; `domain` is `fqdn`. `publicationConfig` comes from `record`: `v`, `gi`, `ku`, `ek`, `lr`, `su`, and `cu`; there is no `ka`. The SDK uses these URLs as given and never builds a key, status, or log URL from the server's path layout. `publicationAuthority` is `registry`. `registryStatus` is `state`; `ACTIVE` is ready, and `REVOKED` and `RETIRED` are terminal. `dnsPublished` is true when `dns` is `published`. `protocolStatus` comes from `state`, `last_transition_at`, and `revocation_reason`. Reject an unknown lifecycle state; adding a state is a breaking contract change. |
 | Name reuse | The server reuses a name after its agent ends, with a new `stream_id`. Another creation POST after cancellation or name reuse can create a new registration. Preserve known stream IDs and compare them with recovery responses and reads: a different `stream_id` is not the saved registration and MUST NOT overwrite it. |
-| Preparation | No `Idempotency-Key`. Prepared entries are the c2sp-tlog method's canonical JCS JSON envelopes. Parse and validate them by that method's rules, and return the exact bytes with only the method's signatures added. Issuance preparation returns the same bytes until the ISSUANCE is logged. Rotation preparation reserves nothing; the server checks the predecessor when it admits the signed bytes. |
-| Submission | No `Idempotency-Key`; the server deduplicates exact bytes. Outcomes map as in [`v2` Submission Outcomes](#v2-submission-outcomes). |
+| Preparation | No `Idempotency-Key`; the low-level idempotency parameter is optional and unused on `v2`. Prepared entries are the c2sp-tlog method's canonical JCS JSON envelopes. Parse and validate them by that method's rules, and return the exact bytes with only the method's signatures added. Issuance preparation returns the same bytes until the ISSUANCE is logged. Rotation preparation reserves nothing; the server checks the predecessor when it admits the signed bytes. |
+| Submission | No `Idempotency-Key`; the low-level idempotency parameter is optional and unused on `v2`. The server deduplicates exact bytes. Outcomes map as in [`v2` Submission Outcomes](#v2-submission-outcomes). |
 | Lifecycle | Always send `stream_id` from the saved registration, so a retry cannot end a replacement. `reason` uses the specification's codes. Cancel applies only before the ISSUANCE is submitted, and deletes the registration; a retried cancel that answers 404 is done. A revoke before the ISSUANCE is submitted is 409 `wrong_state`; cancel instead. A `stream_id` that differs from the name's current stream returns 409 `stream_moved` before lifecycle-state checks. Return that HTTP status and code unchanged and set `registrationReplaced` to true without a status read. This SDK flag means the saved stream is not current, not that re-registration occurred: cancelling a newer registration can uncover an earlier one. Call `GetRegistration` explicitly if the current registration is needed. `wrong_state` reports a refused transition, not a stale stream, and needs no replacement-detection read. Do not substitute an SDK-defined code or error class. |
 | Errors | Every error is `{error, message}`; `error` is the code. `submission_busy` is 503 on every write route. A write can be applied after its connection drops at the server's write timeout, so read the registration before acting on a lost answer. |
 | Authorization | Bearer token; anonymous access only for an explicitly configured loopback server. |
@@ -360,7 +360,7 @@ migration therefore has one durable coordinator and exactly one retry owner.
 
 ```
 TYPE LifecycleOperation
-  operationId: string
+  operationId: string             // stable local operation identity on both APIs
   identityInstanceId: string
   domain: string
   operationType: issuance | key_rotation | revocation | retirement | migration
@@ -370,7 +370,7 @@ TYPE LifecycleOperation
   preparedEntryBytes?: bytes
   completedEntryBytes?: bytes
   entryHash?: string
-  idempotencyKey?: string
+  idempotencyKey?: string         // v1 transport key; required for prepared-event submission on v1
   registryUrl: string
   registryApi: v1 | v2
   submissionState?: prepared | submitting | indeterminate | accepted | rejected
@@ -387,9 +387,17 @@ END
 On `v1`, the coordinator retries an unknown append outcome with the identical
 entry bytes and idempotency key. On `v2`, it follows the outcome as in [`v2`
 Submission Outcomes](#v2-submission-outcomes). Once submission may have begun,
-it never regenerates timestamps, signatures, or chain metadata. An idempotency
-key reused with different bytes is rejected. Expired preparations may be
-replaced only under [11's durable reclaimability
+it never regenerates timestamps, signatures, or chain metadata. On `v1`, an
+idempotency key reused with different bytes is rejected. On both APIs, managed
+issuance and rotation require a stable durable `operationId` and retain the exact
+signed bytes for recovery. `operationId` identifies the local operation and MUST
+remain unchanged through retries and recovery. On `v1`, `idempotencyKey` is
+separate required transport metadata for prepared-event submission; it MAY have
+the same value as `operationId`. A `v2` record requires `operationId` but does not
+require `idempotencyKey`, and the adapter MUST NOT send an `Idempotency-Key`
+header. Making the low-level `v2` parameter optional does not make managed
+persistence or operation identity optional. Expired preparations may be replaced
+only under [11's durable reclaimability
 rules](11-c2sp-tlog-binding.md#submission-and-idempotency).
 
 Protocol status and convergence are reported separately. Revocation can return
@@ -451,8 +459,10 @@ identity, keys, signatures, log context, and chain fields.
 ```
 FUNCTION RegistryClient(config: RegistryConfig) -> RegistryClient
   // Routes and retry rules below are v1. v2 routes and rules are in Management APIs.
-  // On v2 preparation and submission, idempotencyKey parameters stay the caller's
-  // durable operation key but are not sent. RegisterAgent rejects a nonempty key.
+  // PrepareIssuance, PrepareKeyRotation, and SubmitPreparedEvent require a
+  // transport idempotencyKey on v1; on v2 it is optional, ignored, and never sent.
+  // Managed coordinators retain their own durable operation identity on both APIs.
+  // RegisterAgent on v2 rejects a nonempty key.
 
 RegistryClient.registryUrl: string   // read-only; the base URL in use
 RegistryClient.api: "v1" | "v2"      // read-only; the selected management API
@@ -535,7 +545,7 @@ RegistryClient.PublishSignature(domain: string, sig: string) -> PublishedRecord
   // Registry-managed draft 01 publication is automatic and does not call this operation.
 
 RegistryClient.PrepareIssuance(domain: string,
-                               idempotencyKey: string) -> PreparedRegistryEvent
+                               idempotencyKey?: string) -> PreparedRegistryEvent
   // GET {baseUrl}/api/v1/agent/{domain}/tlog/issuance/prepare with no
   // request body. Send idempotencyKey as the Idempotency-Key header.
   // The registry uses the authenticated identity's previously registered
@@ -550,7 +560,7 @@ RegistryClient.PrepareIssuance(domain: string,
   // under 11: Submission and Idempotency. Submission uses exact persisted completed bytes.
 
 RegistryClient.PrepareKeyRotation(domain: string, request: KeyRotationPreparationRequest,
-                                  idempotencyKey: string) -> PreparedRegistryEvent
+                                  idempotencyKey?: string) -> PreparedRegistryEvent
   // POST {baseUrl}/api/v1/agent/{domain}/tlog/key-rotation/prepare.
   // Send idempotencyKey as the Idempotency-Key header and encode request using the
   // wire fields previous_key_id and public_key.
@@ -582,7 +592,7 @@ RegistryClient.CancelAgent(domain: string, agentId?: string) -> LifecycleRespons
   // requires agentId and sends it as stream_id.
 
 RegistryClient.SubmitPreparedEvent(domain: string, entryBytes: bytes,
-                                   idempotencyKey: string,
+                                   idempotencyKey?: string,
                                    search?: SubmissionSearch) -> SubmissionResult
   // POST {baseUrl}/api/v1/agent/{domain}/tlog/events with entryBytes as the exact
   // application/json request body and idempotencyKey as the Idempotency-Key header.
@@ -594,6 +604,19 @@ RegistryClient.SubmitPreparedEvent(domain: string, entryBytes: bytes,
   // registry error code and retry classification. It is not reduced to a generic
   // HTTP error and is never reported as an accepted result.
 ```
+
+For the three low-level prepared-event operations above, `v1` requires an
+idempotency key of 1 to 200 UTF-8 bytes without leading or trailing whitespace.
+This is the product server's
+[`tlogIdempotencyKey` validation](https://github.com/Identity-Digital/dnsid/blob/4d9c7b6789b29fb47a6266f1c9f8df16590bf776/internal/api/tlog_handlers.go#L864-L875)
+at the v1 baseline cited above, not a DNSid protocol requirement. It does not
+define validation for other keyed routes, such as registration or Live proof.
+Omission, an empty key, or an invalid key raises `ArgumentError` before network
+I/O. `v2` accepts omission and ignores any supplied key without validating it or
+sending it. Bindings without optional arguments MAY use an empty key to represent
+omission. This is not permission to omit the durable identifier or persisted
+bytes required by a managed coordinator. The same rules apply to synchronous
+and asynchronous APIs. Registration on `v2` still rejects a nonempty key.
 
 `PrepareKeyRotation` requires an owning-organization session credential or API key,
 not agent self-auth. This control-plane authorization does not replace the previous
@@ -612,6 +635,17 @@ acceptance/publication checks, activation, and restart follow the core
 | `superseded` | Unsupported | `superseded` |
 
 `v1` rejects `superseded` locally before network I/O.
+
+##### Prepared Operation Acceptance Cases
+
+| Scenario | Required result |
+|---|---|
+| Any prepared-event operation on `v1` with an omitted, empty, whitespace-padded, or overlong key | `ArgumentError` before network I/O. |
+| Any prepared-event operation on `v1` with a valid key | Send that exact key as `Idempotency-Key`. |
+| Any prepared-event operation on `v2` with an omitted or empty key | No idempotency argument error; perform the operation under the existing v2 rules without an `Idempotency-Key` header. |
+| Any prepared-event operation on `v2` with a supplied key, including one invalid for `v1` | Ignore the key; do not validate or send it. |
+| Managed issuance or rotation on `v2`, including recovery, with `operationId` but no `idempotencyKey` | Valid recovery state when all other required fields are present. Retain `operationId`, saved registry/stream/key bindings, and exact signed bytes; apply existing registration/history reconciliation. |
+| Managed issuance or rotation on either API without `operationId` | Reject before submission; a transport idempotency key does not replace durable operation identity. |
 
 #### Agent Listing
 

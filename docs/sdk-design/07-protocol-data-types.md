@@ -749,7 +749,16 @@ Concrete JSON response profile used by this SDK for the `su` (status) endpoint. 
 | `lastTransitionAt`   | timestamp | yes                             | Time of the most recent state transition. |
 | `revocationReason`   | string    | conditionally required          | Reason code. One of: `keyCompromise`, `policyViolation`, `superseded`, `cessationOfOperation`. Required when `state` is `REVOKED`; enforced at runtime by `AgentStatus.Validate()`. |
 
-The endpoint MUST be served over HTTPS with a valid TLS certificate. `VerifyDomain` validates this SDK's JSON profile and rejects any response where `state != "ACTIVE"`. An unreachable endpoint produces a transient `StatusUnavailable` / protocol `INDETERMINATE` result, not verified-ACTIVE. Implementations that support another status-service profile MUST map it into `AgentStatus` or provide an equivalent validator before the ACTIVE check.
+The endpoint MUST be served over HTTPS with a valid TLS certificate.
+`VerifyDomain` validates this SDK's JSON profile and rejects any response where
+`state != "ACTIVE"`. An unreachable endpoint produces transient
+`StatusUnavailable`; HTTP 408, 429, or 500–599 produces transient `HTTPError`
+with `HTTPStatus`. When returned, either failure yields protocol INDETERMINATE,
+not verified-ACTIVE. Other fetch failures and competing branch outcomes follow
+[01's error mappings](01-core-identity-manager.md#verificationerror) and
+[failure precedence](01-core-identity-manager.md#verification-failure-precedence).
+Implementations that support another status-service profile MUST map it into
+`AgentStatus` or provide an equivalent validator before the ACTIVE check.
 
 When the `su` host is outside the `gi` domain boundary, callers and audit output
 SHOULD treat its response as delegated operational status rather than a direct

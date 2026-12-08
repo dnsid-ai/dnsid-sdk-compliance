@@ -547,12 +547,23 @@ deployment-specific submission adapter MAY be exposed through `RegistryClient`
 or another operator client, but its SDK contract is typed and explicit:
 
 ```
-PrepareIssuance(domain, idempotencyKey) -> PreparedRegistryEvent
-PrepareKeyRotation(domain, previousKeyId, newPublicKey, idempotencyKey) -> PreparedRegistryEvent
-SubmitPreparedEvent(domain, entryBytes, idempotencyKey, search?) -> SubmissionResult
+PrepareIssuance(domain, idempotencyKey?) -> PreparedRegistryEvent
+PrepareKeyRotation(domain, previousKeyId, newPublicKey, idempotencyKey?) -> PreparedRegistryEvent
+SubmitPreparedEvent(domain, entryBytes, idempotencyKey?, search?) -> SubmissionResult
 ```
 
-On `v2` the idempotency key is not sent. The SDK passes a
+These are low-level transport parameters. On `v1`, the idempotency key is
+required and validated before network I/O. On `v2`, it may be omitted; any
+supplied value is ignored, not validated, and never sent. The exact argument
+rules are in [05's prepared-operation contract](05-transport-and-registry.md#prepared-operation-acceptance-cases).
+Managed issuance and rotation require the stable durable `operationId` defined
+by the [managed lifecycle contract](05-transport-and-registry.md#managed-lifecycle-operation-contract)
+on both APIs. It identifies the local operation, not a server deduplication key.
+A transport `idempotencyKey` is additionally required on `v1`; it is not required
+in `v2` recovery state. Persisted signed bytes and all existing recovery checks
+remain required.
+
+On `v2`, the managed coordinator passes a
 [`SubmissionSearch`](05-transport-and-registry.md#submissionsearch) built from
 [`LoadStream`](#read-surface) for the identity's saved `lr` on every issuance and rotation
 submission; the adapter uses it to resolve bytes from the saved stream.
@@ -576,7 +587,7 @@ from stream state. Only the resulting validated
 authenticated registry response from being mistaken for a binding-validated
 event.
 
-For the current registry adapter, `PrepareIssuance` uses
+For the `v1` registry adapter, `PrepareIssuance` uses
 `GET {baseUrl}/api/v1/agent/{domain}/tlog/issuance/prepare` with no request body
 and sends the supplied idempotency key as the `Idempotency-Key` header.
 The service derives the operational public key from the authenticated identity's
@@ -647,8 +658,9 @@ replayed submissions and uses structured non-2xx errors for busy, rejected, and
 indeterminate outcomes. Other adapters may return the full state union directly,
 but callers apply the same retry rules in either representation. A successful
 HTTP response with `pending` or `submitting` is incomplete, not acceptance.
-The SDK preserves the exact signed entry bytes and idempotency key for recovery
-and MUST NOT activate a new key or advance local state as accepted on that basis.
+The SDK preserves the exact signed entry bytes and `operationId` for recovery,
+including the transport `idempotencyKey` on `v1`, and MUST NOT activate a new key
+or advance local state as accepted on that basis.
 On every accepted response, including the first attempt, the SDK verifies `entryHash`
 against the exact submitted bytes before activating a new key or advancing local
 state. On `v2`, direct responses, status reads, and history-search results also
