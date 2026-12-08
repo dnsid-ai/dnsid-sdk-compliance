@@ -783,8 +783,9 @@ END
 
 `RunVerificationBranches` denotes internal coordination under
 [Verification Failure Precedence](#verification-failure-precedence), not a new
-public API. It may execute serially, but a runtime JWKS HTTP failure must still
-allow the status check to complete within the invocation budget.
+public API. It may execute serially, but a runtime JWKS HTTP failure or any
+transient identity-branch failure must still allow the status check to complete
+within the invocation budget.
 
 `EnforceConnectionPolicy` is shown as an internal helper, not a required public
 API. Bindings may structure the check differently, but MUST apply it to the
@@ -842,23 +843,29 @@ unauthenticated record's status or log locations.
 
 - Caller cancellation or an exhausted invocation deadline takes precedence over
   branch results. Waiting for status MUST stay within that same budget.
-- An unexpected HTTP response from the runtime JWKS endpoint is `HTTPError`,
-  not proof of revocation. It MUST NOT cancel or skip the status check. If status
-  validates and reports a non-`ACTIVE` state, return `StatusNotActive` with that
-  `AgentState`, regardless of which branch finishes first. Otherwise retain the
-  runtime JWKS `HTTPError`; neither an ACTIVE response nor an unavailable or
-  malformed status document makes the missing key evidence usable.
-- For other failures, a non-cancellation identity-branch error takes precedence
-  over a status-branch error. A definitive failure SHOULD cancel outstanding
-  sibling work. A sibling's cancellation MUST NOT replace the failure that
-  caused it. An already observed TLS, record/key validation, signature, or
-  lifecycle-log integrity failure MUST NOT be replaced by `StatusNotActive`.
-  This does not require continuing cancelled work to discover additional errors.
+- Non-transient identity-branch errors other than a runtime JWKS `HTTPError`
+  take precedence over status errors. Observed TLS, fetch-policy, record/key
+  validation, signature, key-age, and lifecycle-log integrity failures MUST NOT
+  be replaced by `StatusNotActive`. Such failures SHOULD cancel outstanding
+  sibling work.
+- A runtime JWKS `HTTPError` or any transient identity-branch failure MUST NOT
+  cancel or skip the status check. This includes `JWKSUnavailable`, transient
+  `LogError`, and transient HTTP failures. If status validates and reports a
+  non-`ACTIVE` state, return `StatusNotActive` with that `AgentState`, regardless
+  of which branch finishes first, unless a non-replaceable identity failure above
+  has also been observed. A validated inactive status may cancel outstanding
+  identity work; it need not wait for that work to discover further failures.
+  An HTTP refusal or network outage alone is not proof of revocation.
+- Otherwise retain a non-cancellation identity-branch error, or return the
+  status error if the identity branch succeeded or was cancelled by status.
+  An ACTIVE response, unavailable status, malformed status, or stale status
+  without a validated non-ACTIVE state does not replace an identity failure.
+  A sibling's cancellation MUST NOT replace the failure that caused it.
 - Any validated non-`ACTIVE` status MUST invalidate cached ACTIVE evidence and
   prevent older workers from restoring it, even if another error is returned.
   No failed branch may produce a successful `VerifiedDomain`.
 
-The runtime-HTTP exception does not apply to the record-signing JWKS fetch,
+The status-completion rule does not apply to the record-signing JWKS fetch,
 which precedes record authentication. It does not infer `REVOKED` from HTTP 410
 or `RETIRED` from HTTP 404, and does not weaken required lifecycle checks.
 
@@ -869,9 +876,13 @@ SDK validation must cover both completion orders where applicable:
 | Runtime JWKS returns HTTP 410; valid status reports REVOKED | `StatusNotActive`, `AgentState=REVOKED`, `Transient=false`; evict ACTIVE evidence. |
 | Runtime JWKS returns HTTP 404; valid status reports RETIRED | `StatusNotActive`, `AgentState=RETIRED`, `Transient=false`. |
 | Runtime JWKS returns HTTP 410; status is ACTIVE, malformed, or unavailable | Runtime `HTTPError` with `HTTPStatus=410`, `Transient=false`; no inferred lifecycle state. |
-| Runtime JWKS certificate fails, or an identity integrity check fails, and inactive status is also observed | Preserve the identity error; still invalidate cached ACTIVE evidence. |
+| Runtime JWKS times out; valid status reports REVOKED | `StatusNotActive`, `AgentState=REVOKED`, `Transient=false`; the timeout must not cancel status. |
+| Log access fails with transient `LogError`; valid status reports REVOKED or RETIRED | `StatusNotActive` with the reported `AgentState`, `Transient=false`; the log failure must not cancel status. |
+| Runtime JWKS returns 503; valid status reports REVOKED | `StatusNotActive`, `AgentState=REVOKED`, `Transient=false`, as for a key-fetch timeout. |
+| Transient identity failure; status is ACTIVE, malformed, or unavailable | Preserve the transient identity error; result is INDETERMINATE, never verified-ACTIVE. |
+| Runtime JWKS certificate or fetch-policy check fails, or an identity integrity check fails, and inactive status is also observed | Preserve the non-transient identity error; still invalidate cached ACTIVE evidence. |
 | Record signature fails | `SignatureInvalid`; do not fetch status from that record. |
-| Caller cancels or deadline expires while waiting for status after an HTTP refusal | Return cancellation/deadline failure within the invocation budget; no stale success. |
+| Caller cancels or deadline expires while waiting for status after an HTTP refusal or transient identity failure | Return cancellation/deadline failure within the invocation budget; no stale success. |
 
 ---
 
@@ -995,7 +1006,7 @@ Raised by `VerifyDomain` and all `Verify*` methods when a live verification step
 | `Code`       | `VerificationCode` | Identifies the failure category. |
 | `Transient`  | bool               | `true` for temporary evidence-acquisition failures eligible for automatic retry. `false` for record absence, integrity failures, and policy rejections. |
 | `AgentState` | string             | Populated only when `Code` is `StatusNotActive` and a validated non-ACTIVE state is known. One of: `PENDING`, `PROVISIONING`, `VERIFYING`, `RETIRED`, `REVOKED`. Never inferred from an HTTP status. |
-| `HTTPStatus` | integer            | Required for `HTTPError`: the unexpected HTTP response status. Absent for TLS failures and failures without an HTTP response. |
+| `HTTPStatus` | integer            | Present only for `HTTPError`, where it is required: the unexpected HTTP response status. Absent for TLS, fetch-policy, and transport failures. |
 | `Message`    | string             | Human-readable description; acceptance errors MUST NOT disclose configured allowlists or pins. |
 | `VerifiedGovernanceID` | string | For `CounterpartyNotAccepted`, the observed profile-selected verified governance ID; absent for other codes. |
 | `VerifiedEntityKeyThumbprint` | string | For `CounterpartyNotAccepted`, the observed verified record-signing key's RFC 7638 SHA-256 thumbprint; absent for other codes. |
@@ -1016,12 +1027,16 @@ ENUM VerificationCode
                    // Host-changing HTTPS redirects are permitted for su unless local policy is stricter.
                    // (cu is not fetched during core protocol verification; TLS requirements apply
                    // if an application fetches the capabilities document separately.)
+  FetchPolicyDenied // Fetch rejected by destination-address policy, URL credentials/fragments,
+                    // or redirect-count exhaustion. Permanent; not a network outage.
   HTTPError        // An HTTPS verification endpoint returned an unexpected HTTP status.
                    // Transience is defined by the HTTP failure table below.
+                   // A returned transient HTTPError yields INDETERMINATE, including for su.
   JWKSUnavailable  // A required JWKS endpoint could not be reached or its response could not
                    // be completely read because of a transport failure. Transient.
   KeyAgeExceeded   // Signing key is older than the ka tag permits. Permanent.
-  StatusUnavailable // su endpoint was unreachable or had a transport-level failure. Transient; the DNSid interactive result is INDETERMINATE.
+  StatusUnavailable // su endpoint was unreachable or had a transport-level failure. Transient.
+                    // When returned, yields INDETERMINATE, as does a transient HTTPError from su.
   StatusNotActive  // su endpoint returned a state other than ACTIVE or a stale response. See AgentState. Permanent.
   LogError      // Log unreachable (Transient), or inclusion-proof or event check failed (Permanent).
   CounterpartyNotAccepted // Configured policy denied the verified counterparty. Permanent.
@@ -1036,6 +1051,8 @@ the HTTP rows describe an unexpected response that is not followed.
 | Outcome | Code | Transient |
 |---|---|---|
 | TLS certificate failure, non-HTTPS URL/redirect, or a redirect forbidden by host policy | `TLSError` | `false` |
+| Destination-address policy rejection, including blocked private/reserved addresses, unsafe mixed resolutions, or a DNS-rebinding attempt | `FetchPolicyDenied` | `false` |
+| Redirect-count limit exhausted, or URL credentials or fragments rejected | `FetchPolicyDenied` | `false` |
 | DNS/connect/timeout failure or interrupted body read for a JWKS endpoint, without a TLS/policy failure or invocation cancellation/deadline | `JWKSUnavailable` | `true` |
 | The equivalent transport failure for the status endpoint | `StatusUnavailable` | `true` |
 | HTTP 408, 429, or 500–599 from a JWKS or status endpoint | `HTTPError`, with `HTTPStatus` | `true` |
@@ -1049,6 +1066,11 @@ JSON. Preserve underlying transport, parse, and validation failures as causes.
 Only a validated status document establishes `AgentState`; a 404 or 410 from
 any endpoint does not establish an identity's lifecycle state. Resolve competing
 failures under [Verification Failure Precedence](#verification-failure-precedence).
+A returned transient verification failure, including `StatusUnavailable` or a
+transient `HTTPError` from the status endpoint, yields protocol INDETERMINATE,
+not verified-ACTIVE. Apply failure precedence before selecting that result.
+A fetch-policy rejection MUST NOT be classified as a transient network outage;
+a later attempt needs changed input or configuration, not an automatic retry.
 These mappings do not replace registry submission outcomes or log-method error
 contracts. Caller cancellation and invocation-deadline failures remain distinct
 from per-request transport timeouts.
@@ -1490,7 +1512,7 @@ response was lost. Creation does not promise idempotent provisioning.
 
 ```
 1. IdentityManager.new(config{identity, verification, transport}, deps{keyProvider, entityKeyProvider, logRegistry})
-2. Persist one durable issuance operation; protocol status remains non-active.
+2. Persist one durable issuance operation with its stable operationId; protocol status remains non-active.
 3. GetEntityKeySet() -> publish at ek; GetKeySet() -> publish at ku; publish su.
 4. CreateTxtRecord(); publish the returned signed record at _dnsid.{domain}.
 5. Verify the externally served ek, ku, su, and DNS representations.
@@ -1551,8 +1573,8 @@ substitutes for that signature. A log binding may require additional signatures;
 9. Add every binding-owned signature. For c2sp-tlog:
      prepared.Sign(NewOperational, newKeyProvider.SignKey(newKid, prepared.signedBytes))
 10. Construct and durably persist the managed-rotation recovery state, including
-    the exact complete prepared bytes, their hash, the idempotency key, both key
-    bindings, and `applicationSigningPaused=true`.
+    operationId, the exact complete prepared bytes, their hash, both key bindings,
+    the transport idempotency key on v1, and `applicationSigningPaused=true`.
 11. Invoke the required application-signing controller to pause new signatures.
     If either persistence or pausing fails, do not submit the rotation.
 12. Publish JWKS{keys: [newKey]} at the selected live ku URI, advance registry
@@ -1625,14 +1647,19 @@ signing boundary; setting it to `true` MUST complete before submission begins.
 SDKs MUST reject a managed rotation invocation that omits either dependency.
 
 The durable state MUST contain enough information to validate and resume the
-same operation after process restart: normalized domain, exact log reference,
-previous/new provider references and key bindings (IDs/thumbprints or equivalent),
-exact completed entry bytes and their SHA-256 hash (stored or recomputable and
-checked), idempotency key, registry URL and API, latest structured submission
-result, whether local activation completed, and whether application signing is
-paused. The pending private key remains in the target `KeyProvider` and MUST be recoverable by its
-recorded reference. Recover both providers from saved references, not changed
-deployment settings. Resolvers MUST reopen the provider state identified by each
+same operation after process restart: stable `operationId`, normalized domain,
+exact log reference, previous/new provider references and key bindings
+(IDs/thumbprints or equivalent), exact completed entry bytes and their SHA-256
+hash (stored or recomputable and checked), transport `idempotencyKey` on `v1`,
+registry URL and API, latest structured submission result, whether local
+activation completed, and whether application signing is paused. `operationId`
+is required on both APIs under the
+[managed lifecycle contract](05-transport-and-registry.md#managed-lifecycle-operation-contract).
+A `v2` record does not require an `idempotencyKey`; its omission MUST NOT prevent
+recovery when all required bindings and exact signed bytes are present.
+The pending private key remains in the target `KeyProvider` and MUST be
+recoverable by its recorded reference. Recover both providers from saved
+references, not changed deployment settings. Resolvers MUST reopen the provider state identified by each
 saved reference; unrelated or newly created provider state is not recovery.
 
 Opening an existing cloud version is not a DNSid lifecycle transition. Recovery

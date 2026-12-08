@@ -360,7 +360,7 @@ migration therefore has one durable coordinator and exactly one retry owner.
 
 ```
 TYPE LifecycleOperation
-  operationId: string
+  operationId: string             // stable local operation identity on both APIs
   identityInstanceId: string
   domain: string
   operationType: issuance | key_rotation | revocation | retirement | migration
@@ -370,7 +370,7 @@ TYPE LifecycleOperation
   preparedEntryBytes?: bytes
   completedEntryBytes?: bytes
   entryHash?: string
-  idempotencyKey?: string
+  idempotencyKey?: string         // v1 transport key; required for prepared-event submission on v1
   registryUrl: string
   registryApi: v1 | v2
   submissionState?: prepared | submitting | indeterminate | accepted | rejected
@@ -389,10 +389,13 @@ entry bytes and idempotency key. On `v2`, it follows the outcome as in [`v2`
 Submission Outcomes](#v2-submission-outcomes). Once submission may have begun,
 it never regenerates timestamps, signatures, or chain metadata. On `v1`, an
 idempotency key reused with different bytes is rejected. On both APIs, managed
-issuance and rotation require a stable durable operation identifier and retain
-the exact signed bytes for recovery. The existing saved `idempotencyKey` may
-serve as that identifier on `v2`, but it is not transport metadata and MUST NOT
-be sent. Making the low-level `v2` parameter optional does not make managed
+issuance and rotation require a stable durable `operationId` and retain the exact
+signed bytes for recovery. `operationId` identifies the local operation and MUST
+remain unchanged through retries and recovery. On `v1`, `idempotencyKey` is
+separate required transport metadata for prepared-event submission; it MAY have
+the same value as `operationId`. A `v2` record requires `operationId` but does not
+require `idempotencyKey`, and the adapter MUST NOT send an `Idempotency-Key`
+header. Making the low-level `v2` parameter optional does not make managed
 persistence or operation identity optional. Expired preparations may be replaced
 only under [11's durable reclaimability
 rules](11-c2sp-tlog-binding.md#submission-and-idempotency).
@@ -604,6 +607,10 @@ RegistryClient.SubmitPreparedEvent(domain: string, entryBytes: bytes,
 
 For the three low-level prepared-event operations above, `v1` requires an
 idempotency key of 1 to 200 UTF-8 bytes without leading or trailing whitespace.
+This is the product server's
+[`tlogIdempotencyKey` validation](https://github.com/Identity-Digital/dnsid/blob/4d9c7b6789b29fb47a6266f1c9f8df16590bf776/internal/api/tlog_handlers.go#L864-L875)
+at the v1 baseline cited above, not a DNSid protocol requirement. It does not
+define validation for other keyed routes, such as registration or Live proof.
 Omission, an empty key, or an invalid key raises `ArgumentError` before network
 I/O. `v2` accepts omission and ignores any supplied key without validating it or
 sending it. Bindings without optional arguments MAY use an empty key to represent
@@ -637,7 +644,8 @@ acceptance/publication checks, activation, and restart follow the core
 | Any prepared-event operation on `v1` with a valid key | Send that exact key as `Idempotency-Key`. |
 | Any prepared-event operation on `v2` with an omitted or empty key | No idempotency argument error; perform the operation under the existing v2 rules without an `Idempotency-Key` header. |
 | Any prepared-event operation on `v2` with a supplied key, including one invalid for `v1` | Ignore the key; do not validate or send it. |
-| Managed issuance or rotation on `v2`, including recovery | Retain the stable durable operation identifier, saved registry/stream/key bindings, and exact signed bytes; apply existing registration/history reconciliation. |
+| Managed issuance or rotation on `v2`, including recovery, with `operationId` but no `idempotencyKey` | Valid recovery state when all other required fields are present. Retain `operationId`, saved registry/stream/key bindings, and exact signed bytes; apply existing registration/history reconciliation. |
+| Managed issuance or rotation on either API without `operationId` | Reject before submission; a transport idempotency key does not replace durable operation identity. |
 
 #### Agent Listing
 
