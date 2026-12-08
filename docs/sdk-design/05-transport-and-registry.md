@@ -393,8 +393,11 @@ operation identifier, together with the exact signed bytes. The key MUST remain
 unchanged through retries and recovery. Only `v1` sends it as transport metadata;
 `v2` MUST NOT send an `Idempotency-Key` header. No additional caller parameter or
 persisted operation-identifier field is required. Otherwise valid saved records
-MUST remain recoverable without adding one. Making the low-level `v2` parameter
-optional does not make managed persistence or its existing recovery key optional.
+that already contain an idempotency key MUST remain recoverable without adding
+another identifier or migrating the record. Interim `v2` records without an
+`idempotencyKey` require explicit migration before managed recovery; automatic
+migration is not provided. Making the low-level `v2` parameter optional does not
+make managed persistence or its existing recovery key optional.
 Expired preparations may be replaced only under [11's durable reclaimability
 rules](11-c2sp-tlog-binding.md#submission-and-idempotency).
 
@@ -644,6 +647,7 @@ acceptance/publication checks, activation, and restart follow the core
 | Any prepared-event operation on `v2` with a supplied key, including one invalid for `v1` | Ignore the key; do not validate or send it. |
 | Managed issuance or rotation on `v2`, including recovery | Retain the existing saved `idempotencyKey` as the local operation identifier, registry/stream/key bindings, and exact signed bytes; apply existing registration/history reconciliation without sending the key. |
 | Otherwise valid managed recovery record with its existing idempotency key but no separate operation-identifier field | Recover without adding a field or migrating the record. |
+| Interim managed `v2` recovery record without an `idempotencyKey` | Reject as incomplete; explicit migration is required. Low-level `v2` transport calls still accept key omission. |
 
 #### Agent Listing
 

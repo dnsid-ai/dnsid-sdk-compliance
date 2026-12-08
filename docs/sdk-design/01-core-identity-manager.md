@@ -1512,7 +1512,8 @@ response was lost. Creation does not promise idempotent provisioning.
 
 ```
 1. IdentityManager.new(config{identity, verification, transport}, deps{keyProvider, entityKeyProvider, logRegistry})
-2. Persist one durable issuance operation; protocol status remains non-active.
+2. Persist one durable issuance operation with its existing idempotency key;
+   protocol status remains non-active.
 3. GetEntityKeySet() -> publish at ek; GetKeySet() -> publish at ku; publish su.
 4. CreateTxtRecord(); publish the returned signed record at _dnsid.{domain}.
 5. Verify the externally served ek, ku, su, and DNS representations.
@@ -1654,8 +1655,8 @@ checked), saved idempotency key, registry URL and API, latest structured submiss
 result, whether local activation completed, and whether application signing is
 paused. Retain the existing idempotency key on both APIs: it is transport metadata
 on `v1` and a local recovery identifier on `v2`, where it MUST NOT be sent.
-Recovery MUST NOT require an additional operation-identifier field or migration
-of an otherwise valid saved record. See the
+Recovery of an otherwise valid saved record with its existing idempotency key
+MUST NOT require an additional operation-identifier field or migration. See the
 [managed lifecycle contract](05-transport-and-registry.md#managed-lifecycle-operation-contract).
 The pending private key remains in the target `KeyProvider` and MUST be
 recoverable by its recorded reference. Recover both providers from saved
