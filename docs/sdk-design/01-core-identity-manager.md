@@ -1512,7 +1512,8 @@ response was lost. Creation does not promise idempotent provisioning.
 
 ```
 1. IdentityManager.new(config{identity, verification, transport}, deps{keyProvider, entityKeyProvider, logRegistry})
-2. Persist one durable issuance operation with its stable operationId; protocol status remains non-active.
+2. Persist one durable issuance operation with its existing idempotency key;
+   protocol status remains non-active.
 3. GetEntityKeySet() -> publish at ek; GetKeySet() -> publish at ku; publish su.
 4. CreateTxtRecord(); publish the returned signed record at _dnsid.{domain}.
 5. Verify the externally served ek, ku, su, and DNS representations.
@@ -1573,8 +1574,8 @@ substitutes for that signature. A log binding may require additional signatures;
 9. Add every binding-owned signature. For c2sp-tlog:
      prepared.Sign(NewOperational, newKeyProvider.SignKey(newKid, prepared.signedBytes))
 10. Construct and durably persist the managed-rotation recovery state, including
-    operationId, the exact complete prepared bytes, their hash, both key bindings,
-    the transport idempotency key on v1, and `applicationSigningPaused=true`.
+    the exact complete prepared bytes, their hash, the saved idempotency key, both
+    key bindings, and `applicationSigningPaused=true`.
 11. Invoke the required application-signing controller to pause new signatures.
     If either persistence or pausing fails, do not submit the rotation.
 12. Publish JWKS{keys: [newKey]} at the selected live ku URI, advance registry
@@ -1647,16 +1648,16 @@ signing boundary; setting it to `true` MUST complete before submission begins.
 SDKs MUST reject a managed rotation invocation that omits either dependency.
 
 The durable state MUST contain enough information to validate and resume the
-same operation after process restart: stable `operationId`, normalized domain,
-exact log reference, previous/new provider references and key bindings
-(IDs/thumbprints or equivalent), exact completed entry bytes and their SHA-256
-hash (stored or recomputable and checked), transport `idempotencyKey` on `v1`,
-registry URL and API, latest structured submission result, whether local
-activation completed, and whether application signing is paused. `operationId`
-is required on both APIs under the
+same operation after process restart: normalized domain, exact log reference,
+previous/new provider references and key bindings (IDs/thumbprints or equivalent),
+exact completed entry bytes and their SHA-256 hash (stored or recomputable and
+checked), saved idempotency key, registry URL and API, latest structured submission
+result, whether local activation completed, and whether application signing is
+paused. Retain the existing idempotency key on both APIs: it is transport metadata
+on `v1` and a local recovery identifier on `v2`, where it MUST NOT be sent.
+Recovery of an otherwise valid saved record with its existing idempotency key
+MUST NOT require an additional operation-identifier field or migration. See the
 [managed lifecycle contract](05-transport-and-registry.md#managed-lifecycle-operation-contract).
-A `v2` record does not require an `idempotencyKey`; its omission MUST NOT prevent
-recovery when all required bindings and exact signed bytes are present.
 The pending private key remains in the target `KeyProvider` and MUST be
 recoverable by its recorded reference. Recover both providers from saved
 references, not changed deployment settings. Resolvers MUST reopen the provider state identified by each
