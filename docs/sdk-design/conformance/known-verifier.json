@@ -1,0 +1,431 @@
+{
+  "schemaVersion": 1,
+  "spec": "../14-known-verifier.md",
+  "registrationUrl": "https://knownsystems.ai/register",
+  "domainCases": [
+    {
+      "id": "domain-verified-strict",
+      "description": "Valid verified domain succeeds in STRICT mode without invoking observer",
+      "domain": "agent.example.com",
+      "mode": "STRICT",
+      "resolverOutcome": { "type": "verified", "domain": "agent.example.com" },
+      "expect": {
+        "kind": "outcome",
+        "status": "VERIFIED",
+        "allowed": true,
+        "observerCalls": 0
+      }
+    },
+    {
+      "id": "domain-verified-optional",
+      "description": "Valid verified domain succeeds in OPTIONAL mode without invoking observer",
+      "domain": "agent.example.com",
+      "mode": "OPTIONAL",
+      "resolverOutcome": { "type": "verified", "domain": "agent.example.com" },
+      "expect": {
+        "kind": "outcome",
+        "status": "VERIFIED",
+        "allowed": true,
+        "observerCalls": 0
+      }
+    },
+    {
+      "id": "domain-nxdomain-strict",
+      "description": "RecordNotFound (NXDOMAIN) rejects with UnregisteredError in STRICT mode",
+      "domain": "Missing.Example.COM.",
+      "mode": "STRICT",
+      "resolverOutcome": { "type": "verification_error", "code": "RecordNotFound", "transient": false },
+      "expect": {
+        "kind": "unregistered_error",
+        "reason": "RECORD_NOT_FOUND",
+        "subject": "missing.example.com",
+        "registrationUrl": "https://knownsystems.ai/register",
+        "transient": false,
+        "observerCalls": 1
+      }
+    },
+    {
+      "id": "domain-nodata-strict",
+      "description": "RecordNotFound (NODATA) rejects with UnregisteredError in STRICT mode",
+      "domain": "nodata.example.com",
+      "mode": "STRICT",
+      "resolverOutcome": { "type": "verification_error", "code": "RecordNotFound", "transient": false },
+      "expect": {
+        "kind": "unregistered_error",
+        "reason": "RECORD_NOT_FOUND",
+        "subject": "nodata.example.com",
+        "registrationUrl": "https://knownsystems.ai/register",
+        "transient": false,
+        "observerCalls": 1
+      }
+    },
+    {
+      "id": "domain-not-found-optional",
+      "description": "RecordNotFound logs and passes in OPTIONAL mode with registration URL",
+      "domain": "unregistered.example.com",
+      "mode": "OPTIONAL",
+      "resolverOutcome": { "type": "verification_error", "code": "RecordNotFound", "transient": false },
+      "expect": {
+        "kind": "outcome",
+        "status": "UNREGISTERED",
+        "reason": "RECORD_NOT_FOUND",
+        "subject": "unregistered.example.com",
+        "registrationUrl": "https://knownsystems.ai/register",
+        "allowed": true,
+        "observerCalls": 1
+      }
+    },
+    {
+      "id": "domain-dns-resolution-strict",
+      "description": "Transient DNS timeout/SERVFAIL never masquerades as UNREGISTERED in STRICT mode",
+      "domain": "flaky.example.com",
+      "mode": "STRICT",
+      "resolverOutcome": { "type": "verification_error", "code": "DNSResolution", "transient": true },
+      "expect": {
+        "kind": "passthrough_error",
+        "code": "DNSResolution",
+        "transient": true,
+        "observerCalls": 0
+      }
+    },
+    {
+      "id": "domain-dns-resolution-optional",
+      "description": "Transient DNS timeout/SERVFAIL never passes through in OPTIONAL mode",
+      "domain": "flaky.example.com",
+      "mode": "OPTIONAL",
+      "resolverOutcome": { "type": "verification_error", "code": "DNSResolution", "transient": true },
+      "expect": {
+        "kind": "passthrough_error",
+        "code": "DNSResolution",
+        "transient": true,
+        "observerCalls": 0
+      }
+    },
+    {
+      "id": "domain-dnssec-failed-optional",
+      "description": "DNSSECFailed propagates unchanged even in OPTIONAL mode",
+      "domain": "bogus.example.com",
+      "mode": "OPTIONAL",
+      "resolverOutcome": { "type": "verification_error", "code": "DNSSECFailed", "transient": false },
+      "expect": {
+        "kind": "passthrough_error",
+        "code": "DNSSECFailed",
+        "transient": false,
+        "observerCalls": 0
+      }
+    },
+    {
+      "id": "domain-record-invalid-optional",
+      "description": "Malformed or duplicate _dnsid record propagates unchanged even in OPTIONAL mode",
+      "domain": "malformed.example.com",
+      "mode": "OPTIONAL",
+      "resolverOutcome": { "type": "verification_error", "code": "RecordInvalid", "transient": false },
+      "expect": {
+        "kind": "passthrough_error",
+        "code": "RecordInvalid",
+        "transient": false,
+        "observerCalls": 0
+      }
+    },
+    {
+      "id": "domain-signature-invalid-optional",
+      "description": "SignatureInvalid propagates unchanged even in OPTIONAL mode",
+      "domain": "forged.example.com",
+      "mode": "OPTIONAL",
+      "resolverOutcome": { "type": "verification_error", "code": "SignatureInvalid", "transient": false },
+      "expect": {
+        "kind": "passthrough_error",
+        "code": "SignatureInvalid",
+        "transient": false,
+        "observerCalls": 0
+      }
+    },
+    {
+      "id": "domain-revoked-optional",
+      "description": "Revoked agent (StatusNotActive) propagates unchanged with agentState even in OPTIONAL mode",
+      "domain": "revoked.example.com",
+      "mode": "OPTIONAL",
+      "resolverOutcome": { "type": "verification_error", "code": "StatusNotActive", "transient": false, "agentState": "REVOKED" },
+      "expect": {
+        "kind": "passthrough_error",
+        "code": "StatusNotActive",
+        "transient": false,
+        "agentState": "REVOKED",
+        "observerCalls": 0
+      }
+    },
+    {
+      "id": "domain-retired-optional",
+      "description": "Retired agent (TerminalState) propagates unchanged with agentState even in OPTIONAL mode",
+      "domain": "retired.example.com",
+      "mode": "OPTIONAL",
+      "resolverOutcome": { "type": "verification_error", "code": "TerminalState", "transient": false, "agentState": "RETIRED" },
+      "expect": {
+        "kind": "passthrough_error",
+        "code": "TerminalState",
+        "transient": false,
+        "agentState": "RETIRED",
+        "observerCalls": 0
+      }
+    },
+    {
+      "id": "domain-key-age-exceeded-optional",
+      "description": "KeyAgeExceeded propagates unchanged even in OPTIONAL mode",
+      "domain": "stale.example.com",
+      "mode": "OPTIONAL",
+      "resolverOutcome": { "type": "verification_error", "code": "KeyAgeExceeded", "transient": false },
+      "expect": {
+        "kind": "passthrough_error",
+        "code": "KeyAgeExceeded",
+        "transient": false,
+        "observerCalls": 0
+      }
+    },
+    {
+      "id": "domain-log-error-optional",
+      "description": "LogError propagates unchanged even in OPTIONAL mode",
+      "domain": "logfail.example.com",
+      "mode": "OPTIONAL",
+      "resolverOutcome": { "type": "verification_error", "code": "LogError", "transient": false },
+      "expect": {
+        "kind": "passthrough_error",
+        "code": "LogError",
+        "transient": false,
+        "observerCalls": 0
+      }
+    },
+    {
+      "id": "domain-counterparty-not-accepted-optional",
+      "description": "CounterpartyNotAccepted propagates unchanged even in OPTIONAL mode",
+      "domain": "untrusted.example.com",
+      "mode": "OPTIONAL",
+      "resolverOutcome": { "type": "verification_error", "code": "CounterpartyNotAccepted", "transient": false },
+      "expect": {
+        "kind": "passthrough_error",
+        "code": "CounterpartyNotAccepted",
+        "transient": false,
+        "observerCalls": 0
+      }
+    },
+    {
+      "id": "domain-argument-error-optional",
+      "description": "Invalid domain ArgumentError propagates unchanged",
+      "domain": "",
+      "mode": "OPTIONAL",
+      "resolverOutcome": { "type": "argument_error" },
+      "expect": {
+        "kind": "argument_error",
+        "observerCalls": 0
+      }
+    }
+  ],
+  "httpCases": [
+    {
+      "id": "http-unsigned-strict",
+      "description": "Inbound HTTP request with neither Signature nor Signature-Input rejects with UnregisteredError in STRICT mode",
+      "mode": "STRICT",
+      "headers": {},
+      "httpVerifierOutcome": { "type": "must_not_be_called" },
+      "expect": {
+        "kind": "unregistered_error",
+        "reason": "MISSING_HTTP_SIGNATURE",
+        "registrationUrl": "https://knownsystems.ai/register",
+        "transient": false,
+        "observerCalls": 1
+      }
+    },
+    {
+      "id": "http-unsigned-whitespace-strict",
+      "description": "Inbound HTTP request with whitespace-only Signature and Signature-Input headers is treated as unsigned",
+      "mode": "STRICT",
+      "headers": {
+        "Signature": "   \t  ",
+        "Signature-Input": " "
+      },
+      "httpVerifierOutcome": { "type": "must_not_be_called" },
+      "expect": {
+        "kind": "unregistered_error",
+        "reason": "MISSING_HTTP_SIGNATURE",
+        "registrationUrl": "https://knownsystems.ai/register",
+        "transient": false,
+        "observerCalls": 1
+      }
+    },
+    {
+      "id": "http-unsigned-optional",
+      "description": "Inbound HTTP request with neither Signature nor Signature-Input logs and passes in OPTIONAL mode",
+      "mode": "OPTIONAL",
+      "headers": {},
+      "httpVerifierOutcome": { "type": "must_not_be_called" },
+      "expect": {
+        "kind": "outcome",
+        "status": "UNREGISTERED",
+        "reason": "MISSING_HTTP_SIGNATURE",
+        "registrationUrl": "https://knownsystems.ai/register",
+        "allowed": true,
+        "observerCalls": 1
+      }
+    },
+    {
+      "id": "http-partial-signature-only-optional",
+      "description": "Partial Signature header without Signature-Input delegates to OSS verifier and stays a hard error even in OPTIONAL mode",
+      "mode": "OPTIONAL",
+      "headers": {
+        "Signature": "sig1=:AAAA:"
+      },
+      "httpVerifierOutcome": { "type": "verification_error", "code": "RecordInvalid", "transient": false },
+      "expect": {
+        "kind": "passthrough_error",
+        "code": "RecordInvalid",
+        "transient": false,
+        "observerCalls": 0
+      }
+    },
+    {
+      "id": "http-partial-signature-input-only-optional",
+      "description": "Partial Signature-Input header without Signature delegates to OSS verifier and stays a hard error even in OPTIONAL mode",
+      "mode": "OPTIONAL",
+      "headers": {
+        "Signature-Input": "sig1=(\"@method\");keyid=\"agent.example.com#k1\";created=1700000000"
+      },
+      "httpVerifierOutcome": { "type": "verification_error", "code": "RecordInvalid", "transient": false },
+      "expect": {
+        "kind": "passthrough_error",
+        "code": "RecordInvalid",
+        "transient": false,
+        "observerCalls": 0
+      }
+    },
+    {
+      "id": "http-signed-record-not-found-strict",
+      "description": "Signed HTTP request whose claimed domain returns RecordNotFound becomes UnregisteredError in STRICT mode",
+      "mode": "STRICT",
+      "headers": {
+        "Signature": "sig1=:AAAA:",
+        "Signature-Input": "sig1=(\"@method\");keyid=\"NewAgent.Example.COM.#k1\";created=1700000000"
+      },
+      "httpVerifierOutcome": { "type": "verification_error", "code": "RecordNotFound", "transient": false },
+      "expect": {
+        "kind": "unregistered_error",
+        "reason": "RECORD_NOT_FOUND",
+        "subject": "newagent.example.com",
+        "registrationUrl": "https://knownsystems.ai/register",
+        "transient": false,
+        "observerCalls": 1
+      }
+    },
+    {
+      "id": "http-signed-record-not-found-optional",
+      "description": "Signed HTTP request whose claimed domain returns RecordNotFound logs and passes in OPTIONAL mode",
+      "mode": "OPTIONAL",
+      "headers": {
+        "Signature": "sig1=:AAAA:",
+        "Signature-Input": "sig1=(\"@method\");keyid=\"newagent.example.com#k1\";created=1700000000"
+      },
+      "httpVerifierOutcome": { "type": "verification_error", "code": "RecordNotFound", "transient": false },
+      "expect": {
+        "kind": "outcome",
+        "status": "UNREGISTERED",
+        "reason": "RECORD_NOT_FOUND",
+        "subject": "newagent.example.com",
+        "registrationUrl": "https://knownsystems.ai/register",
+        "allowed": true,
+        "observerCalls": 1
+      }
+    },
+    {
+      "id": "http-signed-dns-resolution-optional",
+      "description": "Signed HTTP request hitting DNS outage propagates DNSResolution unchanged even in OPTIONAL mode",
+      "mode": "OPTIONAL",
+      "headers": {
+        "Signature": "sig1=:AAAA:",
+        "Signature-Input": "sig1=(\"@method\");keyid=\"flaky.example.com#k1\";created=1700000000"
+      },
+      "httpVerifierOutcome": { "type": "verification_error", "code": "DNSResolution", "transient": true },
+      "expect": {
+        "kind": "passthrough_error",
+        "code": "DNSResolution",
+        "transient": true,
+        "observerCalls": 0
+      }
+    },
+    {
+      "id": "http-signed-invalid-signature-optional",
+      "description": "Signed HTTP request with forged signature propagates SignatureInvalid unchanged even in OPTIONAL mode",
+      "mode": "OPTIONAL",
+      "headers": {
+        "Signature": "sig1=:AAAA:",
+        "Signature-Input": "sig1=(\"@method\");keyid=\"forged.example.com#k1\";created=1700000000"
+      },
+      "httpVerifierOutcome": { "type": "verification_error", "code": "SignatureInvalid", "transient": false },
+      "expect": {
+        "kind": "passthrough_error",
+        "code": "SignatureInvalid",
+        "transient": false,
+        "observerCalls": 0
+      }
+    },
+    {
+      "id": "http-signed-verified-strict",
+      "description": "Valid signed HTTP request returns VERIFIED outcome in STRICT mode",
+      "mode": "STRICT",
+      "headers": {
+        "Signature": "sig1=:AAAA:",
+        "Signature-Input": "sig1=(\"@method\");keyid=\"agent.example.com#k1\";created=1700000000"
+      },
+      "httpVerifierOutcome": { "type": "verified", "domain": "agent.example.com" },
+      "expect": {
+        "kind": "outcome",
+        "status": "VERIFIED",
+        "allowed": true,
+        "observerCalls": 0
+      }
+    }
+  ],
+  "sequenceCases": [
+    {
+      "id": "no-negative-cache-after-publication",
+      "description": "Domain that initially returns RecordNotFound succeeds immediately once published on the same verifier instance",
+      "domain": "newly-registered.example.com",
+      "mode": "STRICT",
+      "steps": [
+        {
+          "resolverOutcome": { "type": "verification_error", "code": "RecordNotFound", "transient": false },
+          "expect": {
+            "kind": "unregistered_error",
+            "reason": "RECORD_NOT_FOUND",
+            "subject": "newly-registered.example.com",
+            "registrationUrl": "https://knownsystems.ai/register",
+            "transient": false,
+            "observerCalls": 1
+          }
+        },
+        {
+          "resolverOutcome": { "type": "verified", "domain": "newly-registered.example.com" },
+          "expect": {
+            "kind": "outcome",
+            "status": "VERIFIED",
+            "allowed": true,
+            "observerCalls": 1
+          }
+        }
+      ]
+    }
+  ],
+  "constructorCases": [
+    {
+      "id": "invalid-mode-rejected",
+      "description": "Unknown gate mode fails fast with ArgumentError",
+      "mode": "PERMISSIVE",
+      "hasResolver": true,
+      "expect": { "kind": "argument_error" }
+    },
+    {
+      "id": "nil-resolver-rejected",
+      "description": "Missing underlying IdentityResolver fails fast with ArgumentError",
+      "mode": "STRICT",
+      "hasResolver": false,
+      "expect": { "kind": "argument_error" }
+    }
+  ]
+}

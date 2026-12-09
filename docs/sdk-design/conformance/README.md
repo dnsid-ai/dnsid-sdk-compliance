@@ -430,3 +430,20 @@ underlying classification. Detailed precedence and fallback rules are owned by
 | `LOG_FORK` | A policy-accepted candidate has the trusted size but a different root; an equal-size conflict is an equivocation signal, not proof of malice. |
 | `LOG_INCONSISTENT` | A larger policy-accepted candidate has an invalid explicitly supplied consistency proof, the trusted-size root computed from candidate-authenticated hash tiles differs from the trusted root, or a scan reproduces the candidate root but contradicts the trusted prefix root. |
 | `CHECKPOINT_STORE_ERROR` | Trusted checkpoint storage is unavailable, malformed, lost, or refuses the operation; fail closed and never substitute empty trust. |
+
+## Known Verifier Extension
+
+[`known-verifier.json`](known-verifier.json) tests the product-profile verifier
+wrapper defined in [`14-known-verifier.md`](../14-known-verifier.md). It covers
+domain verification (`VerifyDomain`), inbound HTTP request verification
+(`VerifyHTTPRequest`), strict non-conflation of `RecordNotFound` vs. transient
+DNS/network failures and protocol/security errors, `STRICT` vs. `OPTIONAL` gate
+modes, observer hook invocation, non-caching across subsequent publication, and
+constructor validation. All `UNREGISTERED` expectations assert the compiled-in
+`https://knownsystems.ai/register` constant.
+
+Validate the fixture structure without SDK imports:
+
+```sh
+python3 -m unittest harness/test_known_verifier_vectors.py
+```

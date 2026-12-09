@@ -40,7 +40,8 @@ The documents are organized by SDK responsibility:
 | [11-c2sp-tlog-binding.md](11-c2sp-tlog-binding.md) | C2SP transparency-log binding: references, envelopes, split signing, prepared submission, tiled-log verification, policy, witnesses, and completeness. |
 | [12-configuration-loading.md](12-configuration-loading.md) | Configuration sources: environment variable schema, deployment file, merge rule, and convenience constructors. Loaders parse; constructors default. |
 | [13-known-foundry.md](13-known-foundry.md) | Known Foundry (Identity Digital product profile, separate module): Create/Active handle, named Live/pool registration, durable proof/issuance recovery, CLI contract, and public readiness. |
-| [conformance/](conformance/) | Language-neutral RFC 9421 signature-base, lifecycle reducer, snapshot, and binding-selection vectors shared by SDK implementations. |
+| [14-known-verifier.md](14-known-verifier.md) | Known Verifier Extension (Known Systems AI, Inc. product profile, separate verify-only module): `UNREGISTERED` outcome, permanent `https://knownsystems.ai/register` pointer, and `STRICT`/`OPTIONAL` gate modes over the untouched OSS verifier. |
+| [conformance/](conformance/) | Language-neutral RFC 9421 signature-base, lifecycle reducer, snapshot, binding-selection, and Known verifier vectors shared by SDK implementations. |
 
 Server assumptions for 13 are in
 [Known Foundry Server Requirements](../known-foundry-server-requirements.md);

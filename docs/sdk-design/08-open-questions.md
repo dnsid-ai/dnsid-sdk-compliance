@@ -18,6 +18,22 @@ Design: [13](13-known-foundry.md). Server assumptions and gates:
 | Replica key convergence on an empty key store (known-foundry #62) and how it relates to explicit KMS-first creation (dnsid-sdk-compliance #57). Until decided, Foundry `Create` provisions no keys. | E6 |
 | Foundry-specific routing selector, if needed | Product / E2 |
 
+## Known Verifier Extension
+
+Design: [14](14-known-verifier.md). Conformance vectors:
+[`conformance/known-verifier.json`](conformance/known-verifier.json).
+
+Package placement for Known Foundry (verify-only subpackage in each existing SDK
+repo, migrating to a standalone Known SDK post-Foundry) and the permanent
+registration URL (`https://knownsystems.ai/register`) are settled. Remaining
+decisions:
+
+| Decision | Owner |
+|---|---|
+| Confirm whether Known Foundry ships both `VerifyDomain` and `VerifyHTTPRequest` wrapping, or scopes to `VerifyDomain` only | E10 / Platform |
+| Confirm ownership of the 302 CloudFront redirect and onboarding destination behind `https://knownsystems.ai/register` | E10 #83 / Hosted Services |
+| Confirm `POST /api/v1/verify` (`SCEN-VCOS-004`) response field shape for `UNREGISTERED` + `registration_url` | E10 #84–#85 / Platform |
+
 ## Open Questions
 
 ### Azure Key Vault first-key provisioning and references
