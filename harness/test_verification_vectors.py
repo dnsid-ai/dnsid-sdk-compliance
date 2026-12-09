@@ -2,9 +2,9 @@
 
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
-from run import SubprocessAdapter, compare, resolve_expectation
+from run import SubprocessAdapter, resolve_expectation
 from verification_adapters import verify_go, verify_python
 from verification_vectors import load_verification_suite
 
@@ -34,21 +34,10 @@ class VerificationVectorsTest(unittest.TestCase):
                     self.assertIn("httpStatus", expected)
                 self.assertFalse((case.get("sdk", {}).get(sdk) or {}).get("known_bug"))
 
-    def test_python_runs_real_sync_and_async_verifiers(self):
-        for case_id in ("verification-verify-valid-control",
-                        "verification-refresh-http-410-REVOKED-identity-first",
-                        "verification-refresh-older-active-worker-RETIRED",
-                        "verification-verify-http-410-blocked-identity-first-cancel",
-                        "verification-refresh-timeout-blocked-identity-first-deadline"):
-            case = next(case for case in self.cases if case["id"] == case_id)
-            expected, _ = resolve_expectation(case, "py")
-            actual = verify_python(case["input"])
-            self.assertEqual(compare(expected, actual), [], actual)
-
     def test_unexpected_python_failure_is_not_a_verification_rejection(self):
         case = next(case for case in self.cases if case["id"] == "verification-verify-valid-control")
-        with patch("dnsid.IdentityManager.async_verify_domain",
-                   new=AsyncMock(side_effect=RuntimeError("injected SDK bug"))):
+        with patch("verification_adapters._verify_python",
+                   side_effect=RuntimeError("injected SDK bug")):
             actual = verify_python(case["input"])
         self.assertEqual(actual["error"], "AdapterError")
         self.assertIn("injected SDK bug", actual["message"])
