@@ -87,6 +87,10 @@ class PyAdapter:
                 return self._wba(req)
             if op.startswith("negotiated_response_"):
                 return self._negotiated(req)
+            if op == "verification_precedence":
+                from verification_adapters import verify_python
+
+                return verify_python(req)
             if op == "http_signature_base":
                 try:
                     from dnsid.http_signatures import _build_signature_base

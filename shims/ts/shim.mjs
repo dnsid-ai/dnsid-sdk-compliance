@@ -9,6 +9,7 @@ import { createHash, createPrivateKey, createPublicKey, sign as signBytes, verif
 import process from 'node:process';
 import { verifyWba } from './wba-verify.mjs';
 import { verifyCheckpoint } from './checkpoint-verify.mjs';
+import { verifyPrecedence } from './verification-precedence.mjs';
 
 const sdkDir = process.env.DNSID_TS_DIR;
 if (!sdkDir) {
@@ -222,6 +223,7 @@ async function handle(req) {
           return { ok: false, error: 'ConformanceError', message: String(error?.message ?? error) };
         }
       }
+      case 'verification_precedence': return await verifyPrecedence(req, sdk);
       case 'sdk_conformance': {
         if (!sdkFacade) throw new Error('SDK package is not built');
         const value = sdkFacade.SDK_CONFORMANCE;

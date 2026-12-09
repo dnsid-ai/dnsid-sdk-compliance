@@ -24,6 +24,7 @@ import yaml
 
 from py_adapter import PyAdapter
 from semantic_vectors import load_semantic_suites
+from verification_vectors import load_verification_suite
 from negotiated_vectors import CAPABILITY as NEGOTIATED_CAPABILITY
 from negotiated_vectors import check_prepare_output, check_sign_output, load_negotiated_suite
 from wba_vectors import check_signed_output, load_wba_suite
@@ -63,6 +64,21 @@ class SubprocessAdapter:
         self.env = {**os.environ, **(env or {})}
 
     def run(self, requests: list[dict]) -> list[dict]:
+        if self.name == "go" and any(req["op"] == "verification_precedence" for req in requests):
+            from verification_adapters import verify_go
+
+            native = [i for i, req in enumerate(requests) if req["op"] == "verification_precedence"]
+            ordinary = [i for i, req in enumerate(requests) if req["op"] != "verification_precedence"]
+            results = [None] * len(requests)
+            for indices, values in (
+                (native, verify_go([requests[i] for i in native])),
+                (ordinary, self.run([requests[i] for i in ordinary]) if ordinary else []),
+            ):
+                if len(indices) != len(values):
+                    raise RuntimeError("Go verification bridge returned the wrong result count")
+                for i, value in zip(indices, values):
+                    results[i] = value
+            return results
         # Keep stream crashes visible per case without losing the full report.
         if self.name == "ts" and len(requests) > 1:
             native = [i for i, req in enumerate(requests) if req["op"] == "wba_verify_request"]
@@ -253,7 +269,7 @@ def run(args) -> int:
     sdk_names = [s for s in ("go", "ts", "py") if s in args.sdks]
     adapters = build_adapters(set(sdk_names))
     suites = load_fixtures(Path(args.fixtures), args.filter)
-    semantic = [*load_semantic_suites(), load_wba_suite(), load_negotiated_suite()]
+    semantic = [*load_semantic_suites(), load_wba_suite(), load_negotiated_suite(), load_verification_suite()]
     if args.filter:
         semantic = [
             {**suite, "cases": [case for case in suite["cases"] if args.filter in case["id"]]}

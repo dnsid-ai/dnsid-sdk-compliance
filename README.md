@@ -112,6 +112,42 @@ native verification or injected dependency failures; unexpected exceptions stay
 `AdapterError`. Messages are only matched via the optional, substring-based
 `error_contains`.
 
+## Verification failure precedence
+
+`harness/verification_vectors.py` exercises each SDK's real `VerifyDomain` and
+`RefreshDomain` entrypoints with signed TXT records and injected DNS, HTTPS, and
+log dependencies. Python runs every case through both synchronous and native
+asynchronous orchestration. Go uses a temporary test overlay in the selected SDK
+checkout; it does not modify that checkout.
+
+The cases cover runtime HTTP refusals, key-fetch timeouts, transient log failures,
+validated inactive status, malformed/unavailable/future-dated status, permanent
+identity failures, unauthenticated records, caller cancellation and deadlines,
+ACTIVE-cache eviction, and older workers attempting to restore ACTIVE evidence.
+Dependency delivery is gated in both orders where applicable. Positive controls
+must verify successfully. Assertions check native error codes, retry flags,
+HTTP status, and validated agent state; unexpected errors are adapter failures.
+
+Cancellation uses each binding's native mechanism: Go context cancellation,
+Python cooperative cancellation for synchronous calls and task cancellation for
+asynchronous calls, and TypeScript abort signals. TypeScript reports transient
+`RecordInvalid`. Python cancellation normalizes to `Cancelled`; its deadline code
+remains `DeadlineExceeded`. These mappings do not permit an HTTP or identity error
+to pass as cancellation. The cases also require the caller's cancellation/deadline
+to have actually occurred
+and the invocation to finish within its budget, or promptly after cancellation
+(250 ms test scheduling tolerance).
+Permanent identity failures may cancel status before inactivity is observed;
+those cases do not require discovering a result from cancelled work.
+
+```sh
+.venv/bin/python harness/run.py --filter verification- --out report-verification.md
+```
+
+These tests cover precedence and cache coordination, not live DNS/HTTPS, transport
+error detection, or cryptographic log verification. Log outcomes are injected at
+the reader boundary; TXT signatures and JWKS validation run in the SDK.
+
 ## Web Bot Auth adapters
 
 WBA verification runs the native SDK verifier, not an independent verdict engine.
@@ -298,8 +334,9 @@ repository and to each SDK repository.
 A `PASS`/`REJ` cell asserts that the SDK checkout produced the behavior required
 by the cited clause for that case, on the protocol and WBA signing surfaces
 listed under Scope below. It does **not** assert that the SDK is secure, that
-`VerifyDomain` end-to-end is correct, or anything about live network, TLS, caching,
-or key handling. Those remain covered by each SDK's own tests. A shim crash or
+`VerifyDomain` is correct in every scenario, or establish live network, TLS, or
+key-handling guarantees. Precedence and cache coordination are checked only for
+the injected scenarios described above; other behavior needs SDK-native tests. A shim crash or
 missing result aborts the run; it is never reported as passed.
 
 Verifier cases without an integrated SDK verifier are reported as `MISSING`,
@@ -323,7 +360,9 @@ generic JWKS validation and selection helpers, RFC 9421 signature-base
 construction, protocol `AgentStatus` validation and ACTIVE acceptance,
 lifecycle state reduction, C2SP lifecycle candidate selection, managed
 trust-catalog selection, and stateful checkpoint continuity with injected
-storage and consistency-source failures.
+storage and consistency-source failures. The verification-precedence suite also
+checks full-verifier error selection and cache coordination with injected
+dependencies, as described above.
 
 The WBA suite additionally calls each SDK's real request signer and directory
 server. An independent, constrained fixture checker verifies emitted signatures,
@@ -345,9 +384,9 @@ Run the focused suite and fixture checks:
 
 See the [WBA vector contract](docs/sdk-design/conformance/README.md#web-bot-auth)
 and [recorded baseline checks](docs/wba-conformance-checks.md).
-Live network fetching, TLS, cache behavior, nonce-store concurrency, and the
-complete `VerifyDomain` orchestration remain out of scope until native verifier
-adapters run those scenarios. Live partner interoperability is not tested.
+Outside the injected verification-precedence scenarios, live network fetching,
+TLS, cache behavior, nonce-store concurrency, and complete `VerifyDomain`
+orchestration remain out of scope. Live partner interoperability is not tested.
 
 **C2SP contract correction:** the design now requires signature-independent
 event IDs and predecessor chaining under the existing `c2sp-tlog` name. The
