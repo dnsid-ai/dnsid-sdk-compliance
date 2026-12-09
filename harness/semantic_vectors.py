@@ -136,6 +136,9 @@ def load_semantic_suites() -> list[dict]:
     loaded.add("web-bot-auth.json")
     # Negotiated response cases are loaded by negotiated_vectors.py.
     loaded.add("negotiated-response-signatures.json")
+    # Known Verifier Extension cases are validated by test_known_verifier_vectors.py
+    # and exercised directly by each SDK's knownverify / known-verify / known_verify suite.
+    loaded.add("known-verifier.json")
     available = {path.name for path in CONFORMANCE_DIR.glob("*.json")}
     if loaded != available:
         raise ValueError(f"unhandled conformance vectors: {sorted(available - loaded)}")
