@@ -75,6 +75,15 @@ MUST NOT silently reinterpret entries, checkpoints, proofs, policies, or
 cosignatures according to a different C2SP revision. Compatibility with a later
 revision is an explicit policy decision and requires interoperability tests.
 
+The verification rules below clarify these pins; they do not advance them.
+Requirements introduced by later revisions remain deferred, including blanket
+rejection of duplicate checkpoint signature identities, mandatory rejection of
+nonzero Base64 padding bits, and the 255-byte origin/cosigner limits. This does
+not relax the pinned syntax or permit malformed Base64. ML-DSA and subtree
+cosignatures are outside this baseline. Fixing conformance to these pins does
+not itself justify a new specification-version declaration or establish that an
+SDK implements the corrected design.
+
 ## Reference and Binding Context
 
 The method name is exactly `c2sp-tlog`. Its reference has this form:
@@ -811,7 +820,8 @@ Before returning a verified event, the reader:
 1. obtains a C2SP policy from a source accepted independently of the log;
 2. parses the signed checkpoint and requires its origin to match the bound
    reference;
-3. verifies the accepted log signature and witness quorum;
+3. verifies all signatures from configured known keys, requires an accepted log
+   signature, and evaluates the witness quorum;
 4. verifies checkpoint consistency with previously trusted state when one
    exists;
 5. verifies the entry index, RFC 6962/SHA-256 leaf hash, inclusion proof, and
@@ -830,15 +840,131 @@ C2SP `tlog-proof@v1` is the portable single-entry proof format. Optional `extra`
 data has no security semantics unless independently authenticated. Witness
 cosignatures are checkpoint note signatures, not DNSid event signatures.
 
-The official line-oriented policy grammar permits a `witness` directive to
-omit its URL when the policy is consumed only by a verifier:
+### Policy Syntax and Key Roles
+
+The pinned `tlog-policy` revision's Structure, Public key representation,
+Defining a witness group, and Character set sections require:
+
+- Treat the document as octets. Permit only `0x09`, `0x0a`, `0x20`–`0x7e`, and
+  `0x80`–`0xff`, including in comments. Reject CR, DEL, and other prohibited
+  bytes before ignoring comments or unused definitions.
+- Terminate each line with LF. Separate tokens only with ASCII space or tab;
+  permit leading/trailing separators and empty lines. A comment starts with
+  `#` as its first non-separator byte and occupies the whole line. Do not strip
+  inline `#` text or treat Unicode whitespace as a separator.
+- Preserve aliases and other opaque high-bit octets without Unicode
+  normalization, case folding, or lossy decoding. UTF-8 is recommended, not
+  required, for policy aliases, URLs, and comments. Text convenience APIs do
+  not replace the octet-preserving policy-document input.
+- Put witness and group aliases in one namespace. Reject redefinition and
+  reserve the predefined `none`; directive words are not additional reserved
+  aliases. Alias rules are distinct from signed-note key-name rules.
+- Require references to preceding witness/group definitions, except the
+  predefined `quorum none`. Require exactly one `quorum` directive.
+- Require at least one member per group. Interpret `any` as 1 and `all` as the
+  member count; numeric thresholds are decimal with `1 <= k <= n`. Unlike
+  checkpoint sizes and proof indexes, this pin does not prohibit leading
+  zeroes in numeric thresholds.
+- Permit each defined name as a group member at most once across the entire
+  document, including groups not reachable from the final quorum. Reject
+  repeated members both within one group and across different groups.
+- Reject duplicate underlying log keys and duplicate underlying witness keys,
+  even under different aliases, key names, or key IDs. Compare decoded public
+  keys, not complete verifier-key strings.
+
+The grammar permits multiple logs, or no log when supplied by other context;
+log/witness definition order does not express preference. A DNSid binding MUST
+have an independently accepted log key whose name matches its bound origin.
+Other origins in a policy cannot authorize that binding's checkpoint. Multiple
+distinct keys for one origin may support key rotation. A trust profile supplies
+its log keys in its policy, rather than relying on external log-key context.
+
+Both log and witness URLs are optional for offline verification:
 
 ```text
+log <verifier-key> [<log-url>]
 witness <name> <verifier-key> [<witness-url>]
 ```
 
-The URL is a transport hint for software that contacts the witness. It is not
-part of witness-key trust and a verification-only parser accepts both forms.
+A URL is a transport hint, not part of key trust. A verification-only parser
+accepts both forms; using a URL for network access still requires the normal
+transport safety checks.
+
+Verifier keys use the pinned signed-note vkey syntax: nonempty UTF-8 key name,
+`+`, eight lowercase hexadecimal key-ID digits, `+`, and standard Base64 of
+the signature-type byte followed by public-key material. Key names MUST NOT
+contain Unicode spaces or `+`. Raw public-key shortcuts are not policy-file
+syntax. The interoperable baseline uses Ed25519 log keys (`0x01`) and
+`cosignature/v1` Ed25519 witness keys (`0x04`), each with a 32-byte public key;
+a library's support for other types does not implicitly enable them here.
+For a witness, validate the declared key ID against
+`SHA-256(UTF8(keyName) || 0x0a || 0x04 || publicKey)[:4]` as required by
+`tlog-cosignature` v1.0.1. Do not silently reinterpret a `0x01` vkey as a
+`0x04` witness key or replace a mismatched declared ID.
+
+Syntax checks cover the entire policy, not only the selected origin or quorum.
+Programmatically constructed policies MUST preserve the same key-role,
+key-independence, and quorum-integrity checks. DNSid public witness independence
+and trust-profile key-role separation remain additional DNSid requirements,
+not general C2SP policy-grammar rules.
+
+### Signed Checkpoints and Portable Proofs
+
+Apply `signed-note` v1.0.0 Format and Signatures and `tlog-checkpoint` v1.0.0
+Note text before accepting checkpoint evidence:
+
+- Require valid UTF-8; prohibit ASCII characters below `U+0020` except LF.
+  Preserve the exact signed body, including its final LF and all extension
+  lines. Do not normalize CRLF, rewrite text, or supply missing newlines.
+- Separate the body and signatures at the last empty line. Require at least
+  one signature line, each exactly `U+2014`, ASCII space, key name, ASCII
+  space, standard-Base64 signature payload, LF. An ASCII `--` prefix or
+  alternate whitespace is not signed-note syntax. Validate key names and
+  decode the four-byte big-endian key ID before classifying a signer.
+- Require a nonempty origin, canonical nonnegative ASCII decimal tree size
+  (`0` or a nonzero digit followed by digits), and a Base64-encoded 32-byte
+  SHA-256 root. Any extension lines MUST be nonempty and remain opaque;
+  their presence does not imply witness agreement on their semantics.
+- Match signatures to trusted keys by the full `(key name, key ID)` tuple.
+  Ignore well-formed unknown signatures for trust, quorum, and time, even when
+  just their name or ID matches a known key. Unknown signatures do not excuse
+  malformed note syntax. Bound resource use while accepting at least 16
+  signature lines as required by the pinned signed-note version.
+- Verify every signature from a configured known key, including keys outside
+  the selected quorum. DNSid follows the pinned signed-note recommendation:
+  an invalid known signature MUST reject the entire checkpoint even when
+  other signatures satisfy the log and quorum requirements. This is a DNSid
+  acceptance rule adopting an upstream SHOULD, not a new upstream MUST.
+- Require an accepted log signature for the bound origin and the configured
+  witness quorum. Repeated signature lines cannot make one witness contribute
+  more than once. This baseline does not add blanket duplicate-identity
+  rejection. For public scope, the DNSid method additionally requires the
+  accepted Ed25519 log signature and independent witnesses.
+
+The pinned `tlog-proof` Format and Verifying a tlog proof sections require the
+exact magic line, at most one optional `extra` line, a canonical nonnegative
+ASCII decimal `index`, zero or more SHA-256 inclusion hashes, an empty line,
+and the signed checkpoint included verbatim. Use LF separators and standard
+Base64 for `extra` and proof hashes. Validate the Base64 even when `extra` has
+no application semantics. Require each decoded proof hash to be 32 bytes and
+verify the index and path against the accepted checkpoint and exact leaf bytes.
+
+Apply the same checkpoint parsing and known-signature checks to standalone
+checkpoints, proof-carried checkpoints, raw scans, and bundles. Base64 encoders
+MUST use the standard alphabet and required padding; decoders MUST reject
+malformed alphabet/padding or non-alphabet characters. Mandatory decoder
+rejection solely for nonzero padding bits remains deferred.
+
+A known `cosignature/v1` payload is a four-byte key ID followed by an eight-byte
+big-endian POSIX timestamp and a 64-byte Ed25519 signature. Require the timestamp
+to be at most `2^63 - 1` before conversion; do not wrap, round, or truncate it.
+Verify over `cosignature/v1\n`, then `time <timestamp>\n` with ASCII decimal and
+no leading zeroes, then the exact full checkpoint body, including extensions.
+An untimestamped log signature supplies no witness time. Clock-skew and
+freshness checks below are DNSid application policy, additional to C2SP proof
+verification.
+
+### Checkpoint Continuity and Time
 
 Append-only consistency state is scoped by checkpoint origin. After checkpoint
 signature and witness-policy verification, a reader loads the previously
@@ -871,7 +997,14 @@ checkpoint used as fresh complete evidence. `eventTime` MUST NOT be later than
 `includedBy` plus allowed clock skew. Fresh complete logged-state and
 non-revocation evidence require `checkpointFreshnessTime` to satisfy local
 freshness policy. If no accepted `includedBy` can be established,
-timestamp-based checks fail closed.
+timestamp-based checks fail closed. Accepted-quorum timestamps more than the
+configured allowed clock skew in the future MUST be rejected.
+
+The pinned C2SP proof procedure does not select a timestamp-bearing subset when
+several subsets satisfy a quorum. A common subset-selection rule, including
+nested groups and future-timestamp eligibility, remains a separate DNSid design
+decision; these baseline clarifications do not select an SDK's current
+algorithm as authoritative or establish cross-SDK timestamp equivalence.
 
 ### Checkpoint Consistency Evidence Selection
 
@@ -1162,15 +1295,16 @@ signers:
 
 Version 1 has exactly these members. `scope` and `log_prefix` use the same
 canonical rules as an `lr`; the policy MUST parse as the pinned C2SP policy
-revision and its log key name MUST equal the checkpoint origin derived from
-`log_prefix`; `bundle_verifier_keys` contains one or more signed-note Ed25519
-verifier-key strings whose underlying public keys are distinct from each other
-and from every checkpoint log or witness key. Their signed-note key IDs MUST
-also be unique within the profile so a bundle `kid` selects exactly one key.
+revision and contain at least one log key whose name equals the checkpoint
+origin derived from `log_prefix`. Only matching-origin log keys authorize that
+origin's checkpoints. `bundle_verifier_keys` contains one or more signed-note
+Ed25519 verifier-key strings whose underlying public keys are distinct from each
+other and from every checkpoint log or witness key. Their signed-note key IDs
+MUST also be unique within the profile so a bundle `kid` selects exactly one key.
 Unknown versions, members, duplicate JSON members, duplicate keys or key IDs,
-malformed policy or keys, overlapping key roles, and mismatched origins fail
-closed. Runtime limits, freshness, fallback, and checkpoint persistence are
-local application policy and are not profile members.
+malformed policy or keys, overlapping key roles, and absence of a log key for the
+bound origin fail closed. Runtime limits, freshness, fallback, and checkpoint
+persistence are local application policy and are not profile members.
 
 An official service profile is selected explicitly and shipped through a
 versioned SDK or release/configuration channel. SDKs MUST also accept a
@@ -1568,6 +1702,21 @@ Each SDK implementation provides tests for:
 - KEY_ROTATION with both `prev_op` and `new_op`;
 - exact-byte idempotent append and crash recovery;
 - checkpoint, inclusion proof, consistency, witness quorum, and policy failures;
+- pinned policy syntax, including ASCII-only separators, whole-line comments,
+  prohibited bytes in ignored content, opaque high-bit aliases, directive-word
+  aliases, optional URLs, multiple log keys, and numeric thresholds with leading
+  zeroes;
+- policy-wide duplicate underlying keys, namespace collisions, repeated members
+  across unused groups, forward references, threshold bounds, missing/repeated
+  quorum directives, and malformed or role-inappropriate verifier keys;
+- exact signed-note separators, UTF-8, final newlines, key names, canonical tree
+  sizes/indexes, nonempty extension lines, structurally valid Base64, and
+  byte-identical checkpoint extraction from portable proofs;
+- malformed unknown signatures versus well-formed ignored signatures, invalid
+  known signatures outside the selected quorum, and repeated signatures that
+  cannot increase witness count, through standalone and proof-carried paths;
+- `cosignature/v1` key-ID derivation, exact signed message and payload length,
+  the `2^63 - 1` timestamp bound, and absent witness time under `quorum none`;
 - the [consistency evidence selection and hash-tile scenarios](conformance/README.md#c2sp-checkpoint-continuity-and-storage),
   including scan reuse before an explicit source, per-level tile-request
   bounds, full-tile recovery, candidate authentication before the trusted-root
@@ -1596,7 +1745,7 @@ Each SDK implementation provides tests for:
 - trust-profile conformance covering exact scope/prefix binding, multiple
   bundle verifier keys for rotation, caller-supplied profiles, and rejection of
   unknown or duplicate members, malformed or colliding keys, bundle/checkpoint
-  key-role overlap, and policy-origin mismatch;
+  key-role overlap, and absence of a log key for the bound origin;
 - managed-catalog selection covering exact development and production
   selectors, wrong scopes, unknown and deceptive prefixes, and malformed or
   noncanonical references; and
