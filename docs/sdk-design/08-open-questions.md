@@ -23,16 +23,15 @@ Design: [13](13-known-foundry.md). Server assumptions and gates:
 Design: [14](14-known-verifier.md). Conformance vectors:
 [`conformance/known-verifier.json`](conformance/known-verifier.json).
 
-Package placement for Known Foundry (verify-only subpackage in each existing SDK
-repo, migrating to a standalone Known SDK post-Foundry) and the permanent
+Package placement (verify-only leaf module in each SDK repo) and the permanent
 registration URL (`https://knownsystems.ai/register`) are settled. Remaining
 decisions:
 
 | Decision | Owner |
 |---|---|
-| Confirm whether Known Foundry ships both `VerifyDomain` and `VerifyHTTPRequest` wrapping, or scopes to `VerifyDomain` only | E10 / Platform |
-| Confirm ownership of the 302 CloudFront redirect and onboarding destination behind `https://knownsystems.ai/register` | E10 #83 / Hosted Services |
-| Confirm `POST /api/v1/verify` (`SCEN-VCOS-004`) response field shape for `UNREGISTERED` + `registration_url` | E10 #84–#85 / Platform |
+| Confirm whether initial release ships both `VerifyDomain` and `VerifyHTTPRequest` wrapping, or scopes to `VerifyDomain` only | Platform |
+| Confirm operational ownership of the HTTP 302 redirect and onboarding destination behind `https://knownsystems.ai/register` | Platform / Edge |
+| Confirm hosted verifier `POST /api/v1/verify` response field shape for `UNREGISTERED` and `registration_url` | Platform |
 
 ## Open Questions
 

@@ -144,3 +144,4 @@ The per-SDK files cover the full SDK design set:
 | C2SP Transparency Log Binding | [11-c2sp-tlog-binding.md](../11-c2sp-tlog-binding.md) |
 | Configuration Loading | [12-configuration-loading.md](../12-configuration-loading.md) |
 | Known Foundry Create (product profile) | [13-known-foundry.md](../13-known-foundry.md) |
+| Known Verifier Extension (product profile) | [14-known-verifier.md](../14-known-verifier.md) |

@@ -435,11 +435,17 @@ underlying classification. Detailed precedence and fallback rules are owned by
 
 [`known-verifier.json`](known-verifier.json) tests the product-profile verifier
 wrapper defined in [`14-known-verifier.md`](../14-known-verifier.md). It covers
-domain verification (`VerifyDomain`), inbound HTTP request verification
-(`VerifyHTTPRequest`), strict non-conflation of `RecordNotFound` vs. transient
-DNS/network failures and protocol/security errors, `STRICT` vs. `OPTIONAL` gate
-modes, observer hook invocation, non-caching across subsequent publication, and
-constructor validation. All `UNREGISTERED` expectations assert the compiled-in
+39 vectors across four groups (`domainCases`, `httpCases`, `sequenceCases`, and
+`constructorCases`): domain verification (`VerifyDomain`), inbound HTTP request
+verification (`VerifyHTTPRequest`), exact RFC 9110 OWS vs. non-OWS header
+handling, partial-header and malformed-header fail-closed behavior, strict
+non-conflation of `RecordNotFound` vs. transient DNS/network failures,
+revoked/retired `StatusNotActive` (`AgentState`), lifecycle `LogError`
+(`TERMINAL_STATE`), and protocol/security errors, `STRICT` vs. `OPTIONAL` gate
+modes, observer hook invocation (`observerCalls` on single-step cases;
+`observerCallsDelta` and `observerCallsTotal` on multi-step `sequenceCases`),
+non-caching across subsequent publication, and constructor validation. All
+`UNREGISTERED` expectations assert the compiled-in
 `https://knownsystems.ai/register` constant.
 
 Validate the fixture structure without SDK imports:

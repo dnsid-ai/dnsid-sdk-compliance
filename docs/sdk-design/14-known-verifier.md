@@ -1,267 +1,363 @@
 # Known Verifier Extension
 
-> **Product profile.** Known Verifier is a Known Systems AI, Inc. product
-> extension built over the open-source DNSid verifier. It adds an
-> `UNREGISTERED` outcome carrying a permanent `knownsystems.ai` registration URL
-> and configurable gate modes (`optional` and `strict`). It is **not** part of
-> the DNSid protocol; the open-source verifier remains unchanged and reports
-> only standard protocol outcomes (`RecordNotFound`, etc.).
+> **Scope & Authority:** This document defines a **Known Systems AI, Inc. product
+> extension** layered on top of the open-source DNSid verifier SDKs. DNSid itself
+> is an owner-authoritative protocol; core protocol verification (`01`–`12`) MUST
+> NOT depend on this document, emit `UNREGISTERED` outcomes, or embed any vendor
+> URL. Product onboarding flows are never DNSid protocol authority.
 
-Shared language-agnostic SDK design for the Known verifier wrapper.
-Owner: [E10](https://github.com/Identity-Digital/known-foundry/issues/10)
-(sub-issues [#83](https://github.com/Identity-Digital/known-foundry/issues/83)–[#87](https://github.com/Identity-Digital/known-foundry/issues/87)).
-It builds on [core verification](01-core-identity-manager.md) and
-[RFC 9421 HTTP message signatures](02-rfc9421-http-message-signatures.md).
-It does not modify protocol wire rules, `_dnsid` record parsing, cryptographic
-verification, or open-source error classifications.
+## Overview
 
-Shared conformance vectors live in
-[`conformance/known-verifier.json`](conformance/known-verifier.json).
-Remaining open questions are tracked in
-[08](08-open-questions.md#known-verifier-extension).
+When a relying party verifies an inbound agent domain or RFC 9421-signed HTTP
+request through the open-source DNSid SDK, a missing `_dnsid` TXT record returns
+`VerificationError(RecordNotFound)` (NXDOMAIN or NODATA), and an unsigned HTTP
+request returns a malformed/missing-signature error.
 
----
+The **Known Verifier Extension** provides a thin, verify-only wrapper around
+open-source DNSid verification that gives relying parties:
 
-## Scope and Ownership
+1. A typed, non-transient **`UNREGISTERED`** outcome distinct from DNS/network
+   errors, DNSSEC failures, cryptographic failures, and revoked/retired states.
+2. A compiled-in, immutable **permanent registration URL**
+   (`https://knownsystems.ai/register`) surfaced only on `UNREGISTERED` outcomes.
+3. Configurable **gate modes** (`strict` by default, or `optional` to log and
+   allow **only** `UNREGISTERED` callers while failing closed on all security,
+   protocol, and availability errors).
+4. Optional structured observation via a callback hook (`onUnregistered`) for
+   logging and metrics.
 
-| Owner | Responsibility |
-|---|---|
-| Known Verifier SDK wrapper (E10) | Result classification (`VERIFIED` / `UNREGISTERED` / failure), permanent registration URL constant, `optional` and `strict` gate modes, observer/logging hook, zero modification to core OSS verifier |
-| Open-source DNSid SDK | DNS TXT lookup (`RecordNotFound` vs. `DNSResolution`), DNSSEC policy, record parsing, signature verification, JWKS/status/tlog verification, HTTP signature parsing and verification |
-| Server verifier (`cmd/verifier` & `POST /api/v1/verify`) | Projecting Known verifier `UNREGISTERED` + registration URL into the public verification API response |
-| `knownsystems.ai` edge & onboarding surface | Hosting the permanent 302 redirect at `https://knownsystems.ai/register` and the developer onboarding destination |
+### Explicit Non-Goals
 
-### Explicitly Out of Scope (Per D10)
+- **No always-on issuer response header.** Relying-party SDKs and services MUST
+  NOT emit an unconditional issuer or onboarding header on verified or failed
+  responses.
+- **No signed discovery metadata or autonomous enrollment pointer.** The
+  registration URL is a static, human/developer-facing onboarding pointer compiled
+  into the Known Verifier extension, never parsed from DNS records or HTTP
+  headers and never intended for machine-driven autonomous enrollment.
+- **No negative caching.** `UNREGISTERED` outcomes MUST NOT be cached by the
+  extension; once a domain publishes a valid `_dnsid` record, the next call
+  verifies it immediately (subject only to normal upstream DNS TTLs).
 
-The following are **not** part of this release and must not be added by this wrapper:
-- An always-on HTTP response header naming the issuer.
-- Signed discovery metadata for the registration pointer.
-- A machine-readable pointer format intended for autonomous agent self-enrollment.
+## Packaging & Architectural Isolation
 
----
+The Known Verifier Extension is distributed as a **verify-only leaf module**
+separate from core open-source verification and separate from Known Foundry
+identity-creation packages ([`13-known-foundry.md`](13-known-foundry.md)):
 
-## Module Placement and Dependency Direction
-
-For the Known Foundry milestone, each binding ships the Known verifier in its own
-**verify-only** subpackage/workspace package inside the existing SDK repository,
-separate from E5's Foundry creation module ([13](13-known-foundry.md)). Moving
-these packages into a standalone Known SDK happens after Foundry without changing
-their public contract.
-
-- **Go:** `github.com/dnsid-ai/dnsid-go/knownverify` (always compiled; no `dnsid_foundry` build tag)
-- **TypeScript:** `@dnsid-ai/known-verify` (`packages/known-verify`; portable/browser-capable)
-- **Python:** `dnsid.known_verify` (`dnsid/known_verify/`)
-
-Dependency rules:
-- **One-way dependency:** Known Verifier imports only the open-source verification interfaces (`IdentityResolver` and, for HTTP request verification, the HTTP signature verifier). Core DNSid, protocol packages, configuration loading, and open-source profiles **never** import Known Verifier, and core packages MUST NOT re-export Known Verifier symbols.
-- **No creation/registry dependencies:** Known Verifier MUST NOT import registry clients, key-provisioning/KMS modules, or E5 Foundry recovery stores. Applications that only verify identities must not pull in creation-side dependencies.
-- **Byte-identical OSS verifier:** Implementing this spec requires zero edits to the open-source `VerifyDomain` or `VerifyHTTPRequest` code paths.
-
----
+- **Zero edits required to core verification:** Implementing this extension
+  requires zero modifications to open-source `VerifyDomain` or
+  `VerifySignedHttpRequest` code paths.
+- **Strict dependency direction:** Core protocol packages MUST NOT import or
+  re-export the Known Verifier module. The Known Verifier module MUST NOT import
+  registry write clients, identity-creation workflows, or cloud KMS providers.
+- **Per-binding package paths** and idiomatic naming are tracked in
+  [`implementations/`](implementations/README.md).
 
 ## Permanent Registration URL
 
-```
-CONST REGISTRATION_URL = "https://knownsystems.ai/register"
-```
-
-### Invariants
-
-1. **Compiled-in immutable constant:** `REGISTRATION_URL` is a fixed HTTPS constant compiled into the Known Verifier module. It MUST NOT be derived from DNS TXT records, HTTP headers, error messages, or any untrusted caller input.
-2. **No runtime override in production constructors:** Production constructors MUST NOT accept an arbitrary `registrationUrl` override option (mitigating phishing and open-redirect substitution). Callers that want no URL or custom handling use the open-source verifier directly.
-3. **Permanent redirect semantics (infrastructure contract):** The `knownsystems.ai` edge MUST answer `GET`/`HEAD` to `REGISTRATION_URL` with an HTTP **302 Found** (never `301` or `308`) to the current onboarding destination, and MUST ignore or reject arbitrary redirect query parameters (no open redirect).
-
----
-
-## Public Contract
-
-Names are language-neutral; each binding uses its native naming, error, context/cancellation, and async conventions.
-
-### Types
-
-```
-ENUM GateMode
-  STRICT    // Reject UNREGISTERED callers (default)
-  OPTIONAL  // Log/observe UNREGISTERED callers and allow the request to proceed
-END
-
-ENUM VerifierStatus
-  VERIFIED      // Open-source verifier succeeded
-  UNREGISTERED  // No DNSid identity exists for the caller/domain
-END
-
-ENUM UnregisteredReason
-  RECORD_NOT_FOUND        // _dnsid TXT lookup returned NXDOMAIN or NODATA
-  MISSING_HTTP_SIGNATURE  // Inbound HTTP request carried neither Signature nor Signature-Input
-END
-
-TYPE UnregisteredEvent
-  subject?: string        // Normalized domain when known; absent for unsigned HTTP requests
-  reason: UnregisteredReason
-  registrationUrl: string // Always REGISTRATION_URL
-  mode: GateMode
-END
-
-TYPE KnownVerifierConfig
-  mode: GateMode = STRICT                              // Default: STRICT (fail-closed)
-  onUnregistered?: (event: UnregisteredEvent) -> void  // Optional observer/log hook
-END
-
-TYPE VerificationOutcome
-  status: VerifierStatus
-  verifiedDomain?: VerifiedDomain  // Present iff status == VERIFIED
-  registrationUrl?: string         // Present iff status == UNREGISTERED; always REGISTRATION_URL
-  reason?: UnregisteredReason      // Present iff status == UNREGISTERED
-  allowed: bool                    // true when VERIFIED, OR when UNREGISTERED under OPTIONAL mode
-END
-
-ERROR UnregisteredError
-  subject?: string
-  reason: UnregisteredReason
-  registrationUrl: string          // Always REGISTRATION_URL
-  transient: false                 // Always non-transient; later registration may succeed
-END
+```text
+REGISTRATION_URL = "https://knownsystems.ai/register"
 ```
 
-### Configuration Ownership
+Normative requirements:
 
-Per [Shared Profile Contracts](README.md#profile-configuration-ownership):
-- The constructor MUST validate `mode` (rejecting unknown values with `ArgumentError`; omitting `mode` defaults to `STRICT`) and independently snapshot `KnownVerifierConfig` before any verification call.
-- Mutating a caller-supplied config object after construction MUST NOT alter an existing verifier's gate mode or hook.
-- A nil/missing underlying `IdentityResolver` MUST fail fast with `ArgumentError`. Calling `VerifyHTTPRequest` without a configured HTTP request verifier MUST fail fast with `ArgumentError`.
+1. **Compiled-in immutable constant:** Bindings MUST compile `REGISTRATION_URL`
+   as an immutable constant equal to `"https://knownsystems.ai/register"` (apex
+   host, HTTPS, no `www`, no query parameters, no trailing slash).
+2. **No runtime override or untrusted sourcing:** Constructors, configuration
+   objects, DNS records, and inbound HTTP headers MUST NOT override
+   `REGISTRATION_URL`. Unknown configuration keys (such as a caller-supplied
+   `registrationUrl`) MUST be rejected where bindings validate configuration
+   maps.
+3. **Scoped surfacing:** `REGISTRATION_URL` MUST be populated ONLY on
+   `UNREGISTERED` outcomes and `UnregisteredError` instances. It MUST NOT appear
+   on `VERIFIED` outcomes or on any non-`UNREGISTERED` error.
+4. **Redirect edge invariants (operational prerequisite):** The HTTPS endpoint
+   at `https://knownsystems.ai/register` MUST respond with an HTTP `302`
+   redirect to the active onboarding destination and MUST ignore any caller-
+   supplied query parameters or fragments (no open-redirect parameters).
 
-### Methods
+## Types and Interfaces
 
+Keywords `MUST`, `MUST NOT`, `REQUIRED`, `SHOULD`, `MAY` in this document follow
+RFC 2119 / RFC 8174.
+
+```text
+ENUM GateMode:
+  STRICT   = "strict"     // Default: reject UNREGISTERED with UnregisteredError
+  OPTIONAL = "optional"   // Allow ONLY UNREGISTERED (after onUnregistered hook);
+                          // all other errors remain hard errors
+
+ENUM VerifierStatus:
+  VERIFIED     = "VERIFIED"
+  UNREGISTERED = "UNREGISTERED"
+
+ENUM UnregisteredReason:
+  RECORD_NOT_FOUND       = "RECORD_NOT_FOUND"
+  MISSING_HTTP_SIGNATURE = "MISSING_HTTP_SIGNATURE"
+
+INTERFACE HTTPRequestVerifier:
+  VerifySignedHttpRequest(
+    request: HTTPRequest,
+    peerCert?: TLSCertificate
+  ) -> VerifiedDomain | Error
+
+TYPE UnregisteredEvent:
+  subject?:        string             // Normalized agent FQDN when known; absent otherwise
+  reason:          UnregisteredReason
+  registrationUrl: string             // Always REGISTRATION_URL
+  mode:            GateMode
+
+TYPE KnownVerifierConfig:
+  mode?:           GateMode           // Default: STRICT ("strict")
+  httpVerifier?:   HTTPRequestVerifier // Required only when VerifyHTTPRequest is called
+  onUnregistered?: (event: UnregisteredEvent) -> void
+
+TYPE VerificationOutcome:
+  status:          VerifierStatus
+  verifiedDomain?: VerifiedDomain     // Present iff status == VERIFIED
+  registrationUrl?: string            // Present iff status == UNREGISTERED (always REGISTRATION_URL)
+  reason?:         UnregisteredReason // Present iff status == UNREGISTERED
+  subject?:        string             // Normalized agent FQDN when known & status == UNREGISTERED; absent otherwise
+  allowed:         boolean            // Always true on returned VerificationOutcome (STRICT rejects via UnregisteredError)
+
+ERROR UnregisteredError:              // Disjoint from VerificationError; MAY wrap underlying RecordNotFound as cause
+  subject?:        string             // Normalized agent FQDN when known; absent otherwise
+  reason:          UnregisteredReason
+  registrationUrl: string             // Always REGISTRATION_URL
+  transient:       false              // Always false
+  cause?:          Error              // Underlying RecordNotFound VerificationError when present
 ```
-INTERFACE KnownVerifier
-  // Domain verification wrapper
-  VerifyDomain(domain: string, peerCert?: TLSCertificate) -> VerificationOutcome | Error
 
-  // Inbound HTTP request verification wrapper
-  VerifyHTTPRequest(request: HTTPRequest) -> VerificationOutcome | Error
-END
+> **Note on `VerificationOutcome.allowed`:** Because `STRICT` mode rejects
+> `UNREGISTERED` callers by returning/throwing `UnregisteredError`, every
+> returned `VerificationOutcome` carries `allowed == true`. The field is
+> retained as an explicit boolean discriminator so middleware callers can log
+> and branch on `outcome.allowed` and `outcome.status` uniformly without
+> conflating `UNREGISTERED` with `VERIFIED`.
+
+### Constructor and Methods
+
+```text
+CreateKnownVerifier(
+  resolver: IdentityResolver,
+  config?:  KnownVerifierConfig
+) -> KnownVerifier | ArgumentError
+
+KnownVerifier:
+  Mode() -> GateMode
+
+  VerifyDomain(
+    domain:   string,
+    peerCert?: TLSCertificate
+  ) -> VerificationOutcome | UnregisteredError | Error
+
+  VerifyHTTPRequest(
+    request:  HTTPRequest,
+    peerCert?: TLSCertificate
+  ) -> VerificationOutcome | UnregisteredError | Error
 ```
 
-Bindings with separate synchronous and asynchronous verifier APIs (such as Python) expose matching sync and async methods (`verify_domain` / `async_verify_domain`, `verify_http_request` / `async_verify_http_request`) with identical classification and gate semantics.
+Normative constructor and forwarding rules:
 
-#### Return-Value vs. Error Behavior by Gate Mode
+1. **Resolver required:** `resolver` MUST be non-null; omitting or passing a
+   null/invalid resolver MUST fail immediately with `ArgumentError`.
+2. **Mode validation:** Canonical string mode values are exact lowercase
+   `"strict"` and `"optional"`. If `config` or `config.mode` is omitted
+   (language-idiomatic unset/zero value), `mode` defaults to `STRICT`
+   (`"strict"`). Any other value — including explicit `null`, whitespace-padded
+   strings, uppercase strings where stringly typed, or unknown values — MUST
+   fail immediately with `ArgumentError`.
+3. **Config snapshot & immutability:** `CreateKnownVerifier` MUST snapshot
+   `mode`, `httpVerifier`, and `onUnregistered` at construction. Mutating the
+   caller's config object after construction MUST NOT alter verifier behavior.
+4. **Optional `httpVerifier`:** `httpVerifier` MAY be omitted when only
+   `VerifyDomain` is used. Calling `VerifyHTTPRequest` without a configured
+   `httpVerifier` MUST fail closed with `ArgumentError` without classifying the
+   request as `UNREGISTERED`.
+5. **Per-invocation peer evidence (`peerCert`):** Both `VerifyDomain` and
+   `VerifyHTTPRequest` MUST forward caller-supplied `peerCert` (and any binding-
+   idiomatic verification options) unchanged to the underlying
+   `IdentityResolver` / `HTTPRequestVerifier` so `fl=mtls` enforcement is
+   preserved on every invocation, including cache hits
+   ([`README.md#identity-resolution`](README.md)).
+6. **Async bindings:** Bindings that offer async open-source verifiers MUST
+   provide matching async entry points on `KnownVerifier` following the
+   binding's established naming convention, and MUST preserve caller deadlines,
+   cancellation signals, and verification budgets.
 
-| Outcome | `GateMode.STRICT` (default) | `GateMode.OPTIONAL` |
-|---|---|---|
-| Open-source verifier succeeds | Returns `VerificationOutcome{status: VERIFIED, verifiedDomain, allowed: true}` | Returns `VerificationOutcome{status: VERIFIED, verifiedDomain, allowed: true}` |
-| `UNREGISTERED` (`RecordNotFound` or unsigned HTTP request) | Invokes `onUnregistered` (if configured), then returns/throws typed **`UnregisteredError`** carrying `registrationUrl` (`REGISTRATION_URL`), `reason`, and `subject` | Invokes `onUnregistered` (if configured), then returns `VerificationOutcome{status: UNREGISTERED, registrationUrl: REGISTRATION_URL, reason, allowed: true}` |
-| Any other `VerificationError` (DNS/network error, DNSSEC failure, malformed record/signature, bad signature, revoked/retired, log failure, policy denial, etc.) | Propagates the underlying open-source error **unchanged** (never wrapped as `UnregisteredError`) | Propagates the underlying open-source error **unchanged** (never logged-and-passed) |
-| `ArgumentError` (invalid/empty domain, nil request) | Propagates `ArgumentError` unchanged | Propagates `ArgumentError` unchanged |
-
-`STRICT` returns/throws a typed `UnregisteredError` rather than a non-error
-struct with `allowed: false` so that standard error-checked callers (`if err != nil`
-/ `try-catch`) fail closed by default while still getting direct typed access to
-`registrationUrl`, `reason`, and `subject`.
-
----
-
-## Classification Rules (Strict Non-Conflation)
-
-A broken lookup or failed verification **must never masquerade as `UNREGISTERED`**.
+## Classification Rules
 
 ### Domain Verification (`VerifyDomain`)
 
-The wrapper delegates directly to `resolver.VerifyDomain(domain, peerCert)` and inspects only the returned error's machine-readable `VerificationCode`:
+1. Forward `(domain, peerCert)` and the invocation's context/deadline/budget
+   unchanged to `resolver.VerifyDomain(...)`.
+2. If the underlying call succeeds with a non-null `VerifiedDomain`:
+   - Return `VerificationOutcome{ status: VERIFIED, verifiedDomain, allowed: true }`
+     with `registrationUrl`, `reason`, and `subject` absent.
+   - MUST NOT invoke `onUnregistered`.
+   - If a custom resolver erroneously returns a null/empty result without an
+     error, fail closed with a hard error (`RecordInvalid`).
+3. If the underlying call fails with `VerificationError` whose code is
+   `RecordNotFound` (and is NOT wrapped in context cancellation or
+   `DeadlineExceeded`):
+   - Compute `subject` by normalizing `domain` with `NormalizeFQDN(domain)`
+     (enforcing the 246-octet agent FQDN limit per
+     [`07-protocol-data-types.md`](07-protocol-data-types.md)). If
+     `NormalizeFQDN` fails, `subject` MUST be omitted (never pass unvalidated
+     raw caller strings into events or logs).
+   - Emit `UNREGISTERED` with `reason = RECORD_NOT_FOUND`,
+     `registrationUrl = REGISTRATION_URL`, and `cause = underlyingError`.
+4. For **every other error** — including `DNSResolution`, `DNSSECFailed`,
+   `RecordInvalid`, `SignatureInvalid`, `KeyNotFound`, `JWKSUnavailable`,
+   `StatusUnavailable`, `TLSError`, `FetchPolicyDenied`, `HTTPError`,
+   `KeyAgeExceeded`, `StatusNotActive`, `LogError` (including `TERMINAL_STATE`
+   and all other lifecycle error categories), `CounterpartyNotAccepted`,
+   `DeadlineExceeded`, `ArgumentError`, `ValidationError`, `ParseError`, and
+   context/async cancellation — propagate the underlying error **unchanged** in
+   both `STRICT` and `OPTIONAL` modes and MUST NOT invoke `onUnregistered`.
 
-| Open-Source Result / `VerificationCode` | Wrapper Classification | Rationale |
-|---|---|---|
-| Success (`VerifiedDomain`) | `VERIFIED` | Standard protocol verification passed |
-| `RecordNotFound` (`record_not_found` / `RecordNotFound` / `RECORD_NOT_FOUND`) | **`UNREGISTERED`** (`reason = RECORD_NOT_FOUND`) | Authoritative NXDOMAIN or NOERROR/NODATA after DNSSEC policy succeeded |
-| `DNSResolution` (`dns_resolution` / `DNSResolution` / `DNS_RESOLUTION`) | **Error (propagate unchanged)** | Timeout, SERVFAIL, network failure, or untyped resolver error — infrastructure failure, **never** `UNREGISTERED` |
-| `DNSSECFailed` | **Error (propagate unchanged)** | Cryptographic DNS validation failure or required DNSSEC absent — security failure, **never** `UNREGISTERED` |
-| `RecordInvalid` | **Error (propagate unchanged)** | Domain published a malformed or duplicate `_dnsid` TXT record — misconfigured, not unregistered |
-| `SignatureInvalid`, `KeyNotFound`, `JWKSUnavailable`, `TLSError`, `HTTPError`, `KeyAgeExceeded`, `FetchPolicyDenied` | **Error (propagate unchanged)** | Identity record exists; key, fetch, or signature verification failed |
-| `StatusNotActive`, `StatusUnavailable`, `TerminalState` (`REVOKED` / `RETIRED`) | **Error (propagate unchanged)** | Identity exists or terminated — revoked/retired agents are **never** treated as `UNREGISTERED` |
-| `LogError` and all lifecycle log codes (`CHAIN_CONTINUITY`, `KEY_CONTINUITY`, `DUPLICATE_ISSUANCE`, `INVALID_EVIDENCE`, `INCOMPLETE_STREAM`, `INVALID_MIGRATION`, `LOG_ROLLBACK`, `LOG_FORK`, `LOG_INCONSISTENT`, `CHECKPOINT_STORE_ERROR`) | **Error (propagate unchanged)** | Transparency log verification failure |
-| `CounterpartyNotAccepted` | **Error (propagate unchanged)** | Valid DNSid rejected by relying party's `trustedEntities` policy |
-| `DeadlineExceeded` / context cancellation / unknown error | **Error (propagate unchanged)** | Verification did not complete |
-| `ArgumentError` | **Error (propagate unchanged)** | Invalid caller input |
+### Non-Conflation Matrix
 
-### Subject Normalization on `UNREGISTERED` Domain Checks
+| Underlying Result / Error | `STRICT` Mode | `OPTIONAL` Mode | Rationale |
+|---|---|---|---|
+| Valid `VerifiedDomain` | `VERIFIED` (`allowed: true`) | `VERIFIED` (`allowed: true`) | Authenticated active agent |
+| `VerificationError(RecordNotFound)` | `UnregisteredError(RECORD_NOT_FOUND)` | `UNREGISTERED` (`allowed: true`) | No `_dnsid` TXT record (NXDOMAIN / NODATA) |
+| Unsigned HTTP request (both `Signature` and `Signature-Input` absent or OWS-only) | `UnregisteredError(MISSING_HTTP_SIGNATURE)` | `UNREGISTERED` (`allowed: true`) | Caller sent no RFC 9421 signature headers |
+| `VerificationError(DNSResolution)` | Propagate unchanged | Propagate unchanged | DNS timeout / SERVFAIL / network / invalid TTL — never assume unregistered |
+| `VerificationError(DNSSECFailed)` | Propagate unchanged | Propagate unchanged | Possible DNS spoofing or unsigned NXDOMAIN under `REQUIRED` DNSSEC |
+| `VerificationError(RecordInvalid)` | Propagate unchanged | Propagate unchanged | Malformed `_dnsid` TXT record or invalid JWKS/status payload |
+| `VerificationError(SignatureInvalid)` / `MalformedToken` / `KeyNotFound` | Propagate unchanged | Propagate unchanged | Forged, tampered, partial, expired, or unresolvable signature |
+| `VerificationError(StatusNotActive)` (`REVOKED`, `RETIRED`, `PENDING`, `PROVISIONING`, `VERIFYING`) | Propagate unchanged (preserving `AgentState`) | Propagate unchanged (preserving `AgentState`) | Known identity is not active — MUST NOT be downgraded to `UNREGISTERED` |
+| `VerificationError(LogError)` (including `TERMINAL_STATE`, `CHAIN_CONTINUITY`, etc.) | Propagate unchanged | Propagate unchanged | Lifecycle-log or checkpoint integrity failure |
+| `VerificationError(JWKSUnavailable)` / `StatusUnavailable` / `TLSError` / `FetchPolicyDenied` / `HTTPError` | Propagate unchanged | Propagate unchanged | Transient fetch or transport/TLS/policy failure |
+| `VerificationError(KeyAgeExceeded)` / `CounterpartyNotAccepted` | Propagate unchanged | Propagate unchanged | Policy rejection on a registered identity |
+| `VerificationError(DeadlineExceeded)` / context or async cancellation | Propagate unchanged | Propagate unchanged | Caller deadline/cancellation MUST NOT become `UNREGISTERED` |
+| `ArgumentError` / `ValidationError` / `ParseError` | Propagate unchanged | Propagate unchanged | Malformed caller input (e.g., empty/invalid domain, nil request) |
 
-When `VerifyDomain(domain)` produces `UNREGISTERED` (`reason = RECORD_NOT_FOUND`),
-the wrapper sets `subject` to the normalized domain (`NormalizeFQDN(domain)` when
-valid, otherwise trimmed input). If `resolver.VerifyDomain` rejects malformed
-domain input with `ArgumentError`, the wrapper propagates `ArgumentError` unchanged.
+### HTTP Request Verification (`VerifyHTTPRequest`)
 
-### Inbound HTTP Request Verification (`VerifyHTTPRequest`)
+Open-source RFC 9421 HTTP verifiers ([`02-rfc9421-http-message-signatures.md`](02-rfc9421-http-message-signatures.md))
+classify missing `Signature` and `Signature-Input` headers as a signature/token
+error rather than `RecordNotFound`. `KnownVerifier.VerifyHTTPRequest` MUST
+follow this exact sequence:
 
-Because the open-source HTTP signature verifiers classify missing
-`Signature`/`Signature-Input` headers under malformed-header codes
-(`MalformedToken` in Go, `RecordInvalid` in TypeScript and Python), the wrapper
-inspects header presence **before** delegating to the open-source HTTP verifier:
+1. **Validate preconditions:** Confirm `httpVerifier` is configured and
+   `request` (and its headers container) is non-null; otherwise fail with
+   `ArgumentError`.
+2. **Honor cancellation/deadline first:** If the invocation's context, abort
+   signal, or verification budget is already canceled or expired, fail
+   immediately with the cancellation or `DeadlineExceeded` error BEFORE header
+   inspection. MUST NOT return `UNREGISTERED` (`allowed: true`) on a canceled or
+   timed-out call.
+3. **Inspect `Signature` and `Signature-Input` header presence** using ASCII
+   case-insensitive header name matching:
+   - **Exact HTTP OWS definition (RFC 9110 §5.6.3):** A header field value is
+     blank if and only if every byte/code unit in the value is ASCII SP (`0x20`)
+     or HTAB (`0x09`). Implementations MUST NOT use general Unicode/control
+     trimming (`\r`, `\n`, `\v`, `\f`, `U+00A0`, `U+FEFF`, or Unicode
+     `White_Space` MUST be treated as non-blank so malformed headers delegate
+     and fail closed).
+   - **Size bound:** Any `Signature` or `Signature-Input` header value (or
+     combined values for that header name) exceeding 16 KiB (`16384` bytes,
+     matching [`02-rfc9421-http-message-signatures.md`](02-rfc9421-http-message-signatures.md))
+     MUST be treated as non-blank and delegated to `httpVerifier` to fail closed
+     without scanning unbounded input.
+   - **Repeated / multi-value headers:** When a request carries multiple field
+     lines or duplicate case-variant entries for a header name, evaluate each
+     entry individually: the header is present iff **any** entry is non-blank
+     (or exceeds the size bound). Multiple all-OWS entries (`["", "  "]`) are
+     absent; mixed blank + non-blank (`["", "sig1=:AAAA:"]`) is present.
+     *(Platform note: Fetch `Headers` merges appended header lines with `", "`
+     before callers can observe them; runtimes where `Headers` exposes only the
+     comma-joined string treat that string literally.)*
+   - **Linear-time scan:** Header OWS checks MUST run in `O(n)` time (no
+     backtracking regexes on untrusted header input).
+4. **Both absent (or OWS-only):** Do NOT call `httpVerifier`. Emit
+   `UNREGISTERED` with `reason = MISSING_HTTP_SIGNATURE`,
+   `registrationUrl = REGISTRATION_URL`, `subject` absent, and `cause` absent.
+5. **Exactly one present (partial headers, including two-key partial-whitespace
+   such as `Signature: "   "` + `Signature-Input: "sig1=..."`):** Delegate to
+   `httpVerifier.VerifySignedHttpRequest(request, peerCert)` and propagate its
+   error unchanged in both `STRICT` and `OPTIONAL` modes. If a custom
+   `httpVerifier` erroneously succeeds without error on partial headers, fail
+   closed with a signature/malformed-token error. Partial headers MUST NEVER be
+   classified as `UNREGISTERED`.
+6. **Both present:** Delegate to
+   `httpVerifier.VerifySignedHttpRequest(request, peerCert)`:
+   - On success (with non-null `VerifiedDomain`): return `VERIFIED`
+     (`allowed: true`) without invoking `onUnregistered`.
+   - On `VerificationError(RecordNotFound)` (not caused by cancellation or
+     `DeadlineExceeded`): parse `Signature-Input` using RFC 8941
+     `ParseSignatureInput` and `ParseKeyId` (enforcing the 246-octet agent FQDN
+     limit and rejecting `#` within the `kid` portion).
+     - **Multi-signature non-masking:** If `Signature-Input` contains more than
+       one signature member, fail closed and propagate the underlying error
+       unchanged. This prevents a multi-signature request combining a forged,
+       revoked, or DNSSEC-failed signature with an unregistered domain from
+       being downgraded to `UNREGISTERED` (`allowed: true` in `OPTIONAL` mode).
+     - Otherwise (single signature member): extract `subject` if `ParseKeyId`
+       yields a valid normalized agent FQDN (omit `subject` otherwise) and emit
+       `UNREGISTERED` with `reason = RECORD_NOT_FOUND`,
+       `registrationUrl = REGISTRATION_URL`, and `cause = underlyingError`.
+   - On any other error: propagate unchanged in both `STRICT` and `OPTIONAL`
+     modes.
 
-1. Validate non-nil request and configured HTTP verifier (otherwise propagate `ArgumentError`).
-2. Read the `Signature` and `Signature-Input` HTTP header values (case-insensitive, trimmed of HTTP linear whitespace — spaces and tabs).
-3. **Both headers completely absent (or empty/whitespace-only):**
-   - Do **not** invoke the open-source HTTP verifier.
-   - Classify as **`UNREGISTERED`** with `reason = MISSING_HTTP_SIGNATURE` and `subject` absent/empty.
-   - Apply the configured `GateMode` (`STRICT` → `UnregisteredError`; `OPTIONAL` → `VerificationOutcome{status: UNREGISTERED, allowed: true}` after `onUnregistered`).
-4. **Only one header present (partial/broken headers):**
-   - Delegate directly to the open-source HTTP verifier and propagate its malformed-header error unchanged. Partial signature headers are **never** `UNREGISTERED`.
-5. **Both headers present:**
-   - Delegate directly to the open-source HTTP verifier.
-   - If it succeeds → `VERIFIED`.
-   - If it fails with `VerificationCode.RecordNotFound` (the signed request named a domain whose `_dnsid` TXT lookup returned NXDOMAIN/NODATA) → classify as **`UNREGISTERED`** with `reason = RECORD_NOT_FOUND` (and `subject` set to the normalized claimed domain if safely extractable from a single valid `Signature-Input` `keyid` without trusting unverified claims for authorization) and apply `GateMode`.
-   - If it fails with **any other error** (malformed headers, expired timestamp, bad signature, unknown `kid`, `DNSResolution`, `DNSSECFailed`, `StatusNotActive`, `TerminalState`, etc.) → propagate unchanged in **both** `STRICT` and `OPTIONAL` modes.
+### Emitting `UNREGISTERED` & `onUnregistered` Hook Semantics
 
-### Non-Caching Invariant
+Whenever `UNREGISTERED` is emitted:
 
-- The Known Verifier wrapper MUST NOT introduce a negative cache for `UNREGISTERED` results.
-- The open-source SDK ensures `RecordNotFound` does not populate the identity cache. Preserving this guarantees that once an operator visits `REGISTRATION_URL`, registers an agent, and DNS propagates, subsequent verification on the same verifier instance succeeds immediately without waiting out a stale wrapper cache.
-
-### Observer Hook (`onUnregistered`) Safety
-
-- `onUnregistered` is invoked synchronously before returning/throwing on an `UNREGISTERED` outcome.
-- If `onUnregistered` throws or panics, the wrapper MUST NOT convert a `STRICT` rejection into an allow; it must never return `allowed: true` in `STRICT` mode.
-- The wrapper MUST NOT log raw request headers (such as `Authorization`, `Cookie`, or `Proxy-Authorization`) or request bodies.
-
----
+1. Construct an immutable (or freshly copied) `UnregisteredEvent{ subject?,
+   reason, registrationUrl: REGISTRATION_URL, mode }`.
+2. If `onUnregistered` is configured, invoke it with the event **before**
+   returning or throwing:
+   - If `onUnregistered` throws or panics, the failure MUST propagate unchanged
+     in both `STRICT` and `OPTIONAL` modes (a throwing/panicking hook MUST NEVER
+     convert a `STRICT` rejection into an allow or return an `OPTIONAL` allow
+     after hook failure).
+   - Bindings MUST NOT silently discard async hook results or leave unhandled
+     rejections dangling: bindings with async methods MUST either `await` the
+     hook before returning/throwing OR reject async/coroutine callables at
+     construction with `ArgumentError`.
+   - Mutating the event object inside the hook (where the language allows object
+     mutation) MUST NOT affect the returned `VerificationOutcome` or
+     `UnregisteredError`.
+3. In `STRICT` mode: return/throw `UnregisteredError` with `reason`,
+   `registrationUrl = REGISTRATION_URL`, `subject` (if known),
+   `transient = false`, and underlying `cause` (if any).
+4. In `OPTIONAL` mode: return `VerificationOutcome{ status: UNREGISTERED,
+   registrationUrl: REGISTRATION_URL, reason, subject?, allowed: true }`.
 
 ## Security Considerations
 
-- **Phishing and open-redirect resistance:** Because `REGISTRATION_URL` is a compiled-in constant pointing to `https://knownsystems.ai/register`, a malicious DNS responder or inbound caller cannot inject an attacker-controlled URL into verifier responses or logs. The `knownsystems.ai` 302 redirect MUST NOT reflect user-supplied redirect targets.
-- **No fail-open on attack traffic in `OPTIONAL` mode:** `OPTIONAL` mode is strictly a rollout gate for callers with **no** identity. Forged signatures, tampered or partial headers, expired tokens, revoked/retired identities, and DNSSEC failures MUST still fail closed in `OPTIONAL` mode so gradual adoption never weakens verification for already-identified agents.
-- **No DNS-downgrade spoofing:** A network attacker who drops DNS packets or induces SERVFAIL produces `DNSResolution` (transient error), never `UNREGISTERED`. Under `OPTIONAL` mode, DNS outages do not silently downgrade signed agents to `UNREGISTERED` pass-through.
+- **No open-redirect or untrusted URL injection:** `REGISTRATION_URL` is a
+  compiled-in constant, never read from `_dnsid` TXT records, JWKS/status
+  payloads, HTTP headers, or runtime configuration.
+- **No fail-open downgrade in `OPTIONAL` mode:** Forged signatures, tampered or
+  partial headers, multi-signature error masking, expired tokens, revoked/retired
+  identities, DNSSEC failures, transient DNS/network errors, and canceled
+  contexts MUST fail closed in `OPTIONAL` mode.
+- **No negative caching:** Prevents denial-of-service against newly registered
+  agents.
+- **No log injection via unvalidated `subject`:** `subject` is populated ONLY
+  from a valid normalized agent FQDN (or omitted).
+- **No unbounded header scanning:** Pre-inspection bounds header length to
+  16 KiB and uses linear-time OWS scanning (`O(n)`).
 
----
+## Conformance Verification
 
-## Validation Scenarios & Conformance Checklist
-
-Shared vectors are encoded in
+Conformance vectors live in
 [`conformance/known-verifier.json`](conformance/known-verifier.json). Every
-binding (Go, TypeScript, Python) MUST pass identical behavioral assertions
-covering every row below:
+binding implementing this extension MUST execute all four vector groups
+(`domainCases`, `httpCases`, `sequenceCases`, `constructorCases`) in default CI
+(without skipping) and assert every expected field (`status`, `allowed`,
+`registrationUrl`, `reason`, `subject`, `code`, `agentState`, `errorCategory`,
+`transient`, `observerCalls`, and absence of `UNREGISTERED` fields on `VERIFIED`
+outcomes).
 
-| # | Input / Condition | Mode | Required Outcome |
-|---|---|---|---|
-| 1 | Valid domain (`VerifyDomain` succeeds) | `STRICT` / `OPTIONAL` | `VERIFIED`, `allowed = true`, `verifiedDomain` preserved unchanged, `registrationUrl` absent, `onUnregistered` NOT called |
-| 2 | Domain with NXDOMAIN (`RecordNotFound`) | `STRICT` | `UnregisteredError` (`reason = RECORD_NOT_FOUND`, `registrationUrl = REGISTRATION_URL`, `transient = false`), `onUnregistered` called once |
-| 3 | Domain with NODATA (`RecordNotFound`) | `STRICT` | `UnregisteredError` (`reason = RECORD_NOT_FOUND`, `registrationUrl = REGISTRATION_URL`, `transient = false`), `onUnregistered` called once |
-| 4 | Domain with NXDOMAIN / NODATA (`RecordNotFound`) | `OPTIONAL` | `VerificationOutcome{status: UNREGISTERED, reason: RECORD_NOT_FOUND, registrationUrl: REGISTRATION_URL, allowed: true}`, `onUnregistered` called once |
-| 5 | DNS timeout / SERVFAIL / network error (`DNSResolution`) | `STRICT` & `OPTIONAL` | Underlying `DNSResolution` error propagated unchanged; **NOT** `UNREGISTERED`; `onUnregistered` NOT called; `registrationUrl` absent |
-| 6 | DNSSEC failure (`DNSSECFailed`), including on NXDOMAIN under `required` mode | `STRICT` & `OPTIONAL` | Underlying `DNSSECFailed` error propagated unchanged; **NOT** `UNREGISTERED`; `onUnregistered` NOT called |
-| 7 | Malformed or duplicate `_dnsid` TXT (`RecordInvalid`) | `STRICT` & `OPTIONAL` | Underlying `RecordInvalid` error propagated unchanged; **NOT** `UNREGISTERED` |
-| 8 | Invalid signature (`SignatureInvalid`), stale key (`KeyAgeExceeded`), log error (`LogError`), policy denial (`CounterpartyNotAccepted`) | `STRICT` & `OPTIONAL` | Underlying error propagated unchanged; **NOT** `UNREGISTERED`; **NOT** passed in `OPTIONAL` mode |
-| 9 | Revoked or retired agent (`StatusNotActive` / `TerminalState`) | `STRICT` & `OPTIONAL` | Underlying error with `agentState` preserved unchanged; **NOT** `UNREGISTERED`; **NOT** passed in `OPTIONAL` mode |
-| 10 | Invalid/empty domain (`ArgumentError`) | `STRICT` & `OPTIONAL` | `ArgumentError` propagated unchanged |
-| 11 | Domain initially `RecordNotFound`, then publishes valid `_dnsid` | `STRICT` / `OPTIONAL` | First call → `UNREGISTERED`; second call on same verifier instance → `VERIFIED` (proves no negative caching) |
-| 12 | Caller mutates config object after construction (`OPTIONAL` ↔ `STRICT`) | `STRICT` / `OPTIONAL` | Existing verifier retains snapshotted mode from construction |
-| 13 | HTTP request with neither `Signature` nor `Signature-Input` | `STRICT` | `UnregisteredError` (`reason = MISSING_HTTP_SIGNATURE`, `registrationUrl = REGISTRATION_URL`), `onUnregistered` called |
-| 14 | HTTP request with neither `Signature` nor `Signature-Input` | `OPTIONAL` | `VerificationOutcome{status: UNREGISTERED, reason: MISSING_HTTP_SIGNATURE, registrationUrl: REGISTRATION_URL, allowed: true}`, `onUnregistered` called |
-| 15 | HTTP request with `Signature` only or `Signature-Input` only, or malformed header syntax | `STRICT` & `OPTIONAL` | Underlying malformed-header error propagated unchanged; **NOT** `UNREGISTERED`; **NOT** passed in `OPTIONAL` mode |
-| 16 | Signed HTTP request whose claimed domain returns `RecordNotFound` | `STRICT` / `OPTIONAL` | `UNREGISTERED` (`reason = RECORD_NOT_FOUND`, `registrationUrl = REGISTRATION_URL`) handled per `mode` |
-| 17 | Signed HTTP request whose claimed domain returns `DNSResolution` or invalid signature | `STRICT` & `OPTIONAL` | Underlying error propagated unchanged; **NOT** `UNREGISTERED`; **NOT** passed in `OPTIONAL` mode |
-| 18 | Invalid `mode`, nil resolver, or `VerifyHTTPRequest` without HTTP verifier | — | `ArgumentError` before any network call |
+### Release Gate Prerequisite
 
-### Implementation Acceptance Checklist
-
-- [ ] Core OSS verifier files across `dnsid-go`, `dnsid-ts`, and `dnsid-py` remain byte-identical.
-- [ ] Go, TypeScript, and Python bindings pass all 18 scenarios in `conformance/known-verifier.json`.
-- [ ] Core packages do not import or re-export Known Verifier, and Known Verifier does not import registry/creation/KMS packages.
-- [ ] `https://knownsystems.ai/register` 302 redirect is live and verified non-open-redirect before SDK release.
+Before publishing any SDK release containing this extension, verify that
+`https://knownsystems.ai/register` returns HTTP `302` to the live onboarding
+destination and ignores untrusted query parameters.

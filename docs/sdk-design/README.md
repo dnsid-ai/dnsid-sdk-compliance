@@ -299,12 +299,18 @@ DNSid core does not depend on any application authentication profile.
   -> 05 named Live/proof workflows and publication
   -> 11 resumable managed issuance
   -> shared key and durable storage interfaces
+
+14 Known Verifier Extension (separate verify-only module)
+  -> core IdentityResolver
+  -> 02 RFC 9421 HTTP Message Signatures (verifier interface only)
+  -> 07 protocol data types (FQDN normalization and keyid parsing)
 ```
 
-Configuration loading and Known Foundry depend on core, not the reverse.
-Use separate packages where needed to keep imports acyclic. Known Foundry is
-always a separate module; core, the registry client, and configuration loading
-never import it.
+Configuration loading, Known Foundry, and the Known Verifier Extension depend on
+core, not the reverse. Use separate packages where needed to keep imports
+acyclic. Known Foundry and the Known Verifier Extension are separate modules;
+core, the registry client, and configuration loading never import them, and the
+Known Verifier Extension never imports registry, creation, or KMS packages.
 
 ## Naming
 
