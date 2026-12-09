@@ -232,7 +232,6 @@ rejected.
 | `DNSID_LOG_POLICY_URL` | `logTrust.policyUrl` | string |
 | `DNSID_LOG_POLICY_FILE` | `logTrust.policyDocument` | path; loader reads the file bytes |
 | `DNSID_LOG_TRUST_PROFILE_FILE` | `logTrust.profiles` | path; loader reads and parses one profile document as a one-element list |
-| `DNSID_LOG_TRUST_CATALOG_FILE` | `logTrust.profiles` | path; loader reads and parses a JSON array of profile documents; setting both this and `DNSID_LOG_TRUST_PROFILE_FILE` is `ArgumentError` |
 | `DNSID_REGISTRY_URL` | `registry.registryUrl` | string |
 | `DNSID_REGISTRY_API` | `registry.api` | `v1` or `v2`; another nonempty value is an `ArgumentError` |
 | `DNSID_API_KEY` | `RegistryClientFromEnvironment` only; not `LoadedConfig` | trimmed secret, absent if empty |
@@ -472,13 +471,12 @@ verify` reads; there are no SDK-local aliases.
 | Deployment file adds a checkpoint-store path or recovery member to `logTrust` | Rejected as an unknown member; store setup remains code-only. |
 | `DNSID_LOG_POLICY_URL`, `DNSID_CA_BUNDLE`, `DNSID_PRIVATE_HOSTS=.test` set | Policy fetch uses the CA bundle and private-host allowance; verification of a `.test` draft 01 identity succeeds with no further wiring. |
 | `DNSID_LOG_TRUST_PROFILE_FILE` set, profile carries bundle verifier keys | Registry constructs with the 10-minute bundle lifetime default; no `ArgumentError`. |
-| `DNSID_LOG_TRUST_CATALOG_FILE` set with two profiles for different logs | One registry; each `lr` selects its own profile; an `lr` for neither log fails closed. |
-| `DNSID_LOG_TRUST_PROFILE_FILE` and `DNSID_LOG_TRUST_CATALOG_FILE` both set | Loader fails with `ArgumentError`; it does not pick or concatenate. |
+| Deployment file `logTrust.profiles` has two profiles for different logs | One registry; each `lr` selects its own profile; an `lr` for neither log fails closed. |
 | File `logTrust` sets `managed: true` and `profiles` | Managed catalog plus the caller profiles, under the managed fixed defaults. |
 | File `logTrust` sets `managed: true` and a profile with a managed selector or origin | Construction fails with `ArgumentError`; the managed entry is not replaced. |
 | `logTrust.profiles` has two profiles with the same selector, or with the same derived origin (such as `http` and `https` for one host) | Construction fails with `ArgumentError`. |
 | `logTrust.profiles` is `[]` | Construction fails with `ArgumentError`. |
-| File `logTrust` sets `managed: true` and `profiles`, environment sets `DNSID_LOG_TRUST_CATALOG_FILE` | Result is the environment `profiles` only; `logTrust` is replaced as a whole. |
+| File `logTrust` sets `managed: true` and `profiles`, environment sets `DNSID_LOG_TRUST_PROFILE_FILE` | Result is the one environment profile only; managed entries are dropped because `logTrust` is replaced as a whole. |
 | `logTrust.managed: true` with custom DNS, CA bundle, or private hosts | Managed log fetches use effective transport settings through `resourceFetcher`; trust and freshness defaults remain fixed. |
 | `DNSID_CONFIG_DIR` and `DNSID_KEY_STORE` both set | Operational key from the CLI directory; key store unused. |
 | CLI `config.json` with `entity_key_path`, no caller `entityKeyProvider` | Entity key provider loaded from the resolved path. |

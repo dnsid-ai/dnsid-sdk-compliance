@@ -1275,15 +1275,16 @@ through discovery. Testnet and deployment tooling SHOULD export the policy URL
 as separate trusted configuration, including any non-default port, rather than
 asking an application to reconstruct it from `lr`.
 
-The effective bundle verifier keys come from the selected trust profile or the
-direct `bundleVerifierKeys` option, and are evaluated separately for each
-profile. When that set is empty, the factory uses the
-standard bounded raw scanner. When one or more independently trusted verifier
-keys are supplied, the factory uses stream bundles as the preferred evidence source for ordinary
-reader operations. `maxBundleLifetime` is then required and positive; bundle
-byte and event limits retain finite SDK defaults. `requireStreamBundle` requires
-at least one verifier key for every selected profile and disables raw-scan
-fallback. This mode is useful for
+The effective bundle verifier keys come from each trust profile or the direct
+`bundleVerifierKeys` option, and are evaluated separately for each profile.
+When a set is empty, readers for that profile or policy use the standard
+bounded raw scanner. When it contains one or more independently trusted
+verifier keys, those readers use stream bundles as the preferred evidence
+source for ordinary reader operations. `maxBundleLifetime` is required and
+positive when any effective set is nonempty; bundle byte and event limits
+retain finite SDK defaults. `requireStreamBundle` requires at least one
+verifier key in every supplied profile, or in the direct option, and disables
+raw-scan fallback. This mode is useful for
 deployment validation and environments where an unexpectedly unavailable bundle
 endpoint must be visible as failure.
 
@@ -1453,6 +1454,12 @@ verification registry and registers one outer exact-dispatch factory. It reuses
 the selected registry's bound reader rather than implementing verification a
 second time. One supplied or default resource fetcher and one checkpoint store
 are shared across all entries.
+
+The origin-collision check covers one catalog only. A checkpoint store keys
+state by origin, so registries that share a store MUST NOT trust the same
+origin under different policies. Otherwise a checkpoint accepted under the
+weaker policy can become trusted state for the other registry and make its
+genuine checkpoints fail as rollback or root conflict.
 
 ## DNSid-Managed Trust
 
