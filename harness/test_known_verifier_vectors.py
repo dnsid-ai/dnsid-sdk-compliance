@@ -3,22 +3,15 @@
 from __future__ import annotations
 
 import json
-import os
 import pathlib
 import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 FIXTURE_PATH = REPO_ROOT / "docs" / "sdk-design" / "conformance" / "known-verifier.json"
 EXPECTED_URL = "https://knownsystems.ai/register"
-VALID_MODES = {"STRICT", "OPTIONAL"}
+VALID_MODES = {"strict", "optional"}
 VALID_REASONS = {"RECORD_NOT_FOUND", "MISSING_HTTP_SIGNATURE"}
 MAX_HEADER_INSPECT_BYTES = 16 * 1024
-
-VENDORED_SDK_LOCATIONS = (
-    ("go", "DNSID_GO_DIR", pathlib.Path("testdata") / "knownverify" / "known-verifier.json"),
-    ("ts", "DNSID_TS_DIR", pathlib.Path("test") / "vectors" / "known-verifier.json"),
-    ("py", "DNSID_PY_DIR", pathlib.Path("tests") / "vectors" / "known-verifier.json"),
-)
 
 
 def _is_ows_blank(value: str) -> bool:
@@ -32,7 +25,8 @@ def _materialize_http_headers(case: dict) -> list[tuple[str, str]]:
     for k, v in case.get("headerEntries", []):
         entries.append((k, v))
     for k, spec in case.get("headerRepeat", {}).items():
-        entries.append((k, spec["char"] * spec["count"]))
+        val = f"{spec.get('prefix', '')}{spec['char'] * spec['count']}{spec.get('suffix', '')}"
+        entries.append((k, val))
     return entries
 
 
@@ -59,8 +53,12 @@ class TestKnownVerifierVectors(unittest.TestCase):
     def test_top_level_metadata_and_url(self) -> None:
         self.assertEqual(self.data["schemaVersion"], 1)
         self.assertEqual(self.data["registrationUrl"], EXPECTED_URL)
-        spec_path = (FIXTURE_PATH.parent / self.data["spec"]).resolve()
-        self.assertTrue(spec_path.is_file(), f"referenced spec missing: {spec_path}")
+        self.assertTrue(
+            self.data["spec"].startswith("https://github.com/dnsid-ai/dnsid-sdk-compliance/"),
+            f"spec URL must point to canonical compliance repo: {self.data['spec']}",
+        )
+        spec_path = (REPO_ROOT / self.data["specPath"]).resolve()
+        self.assertTrue(spec_path.is_file(), f"referenced specPath missing: {spec_path}")
 
     def test_unique_case_ids(self) -> None:
         ids: list[str] = []
@@ -85,10 +83,10 @@ class TestKnownVerifierVectors(unittest.TestCase):
                     self.assertEqual(exp["observerCalls"], 1)
                     if exp["kind"] == "unregistered_error":
                         self.assertIs(exp["transient"], False)
-                        self.assertEqual(case["mode"], "STRICT")
+                        self.assertEqual(case["mode"], "strict")
                     else:
                         self.assertIs(exp["allowed"], True)
-                        self.assertEqual(case["mode"], "OPTIONAL")
+                        self.assertEqual(case["mode"], "optional")
                 elif exp["kind"] == "passthrough_hook_error":
                     self.assertNotIn("registrationUrl", exp)
                     self.assertTrue(case.get("onUnregisteredError"))
@@ -120,16 +118,23 @@ class TestKnownVerifierVectors(unittest.TestCase):
                     self.assertNotIn("registrationUrl", exp)
                     self.assertEqual(delta, 0)
 
+        ctor_ids = set()
         for ctor in self.data["constructorCases"]:
             self.assertEqual(ctor["expect"]["kind"], "argument_error")
             self.assertIn("id", ctor)
             self.assertIn("description", ctor)
+            ctor_ids.add(ctor["id"])
+        self.assertTrue(
+            {"invalid-mode-rejected", "uppercase-mode-rejected", "nil-resolver-rejected", "missing-http-verifier-rejected"}.issubset(
+                ctor_ids
+            )
+        )
 
     def test_non_conflation_coverage_in_optional_mode(self) -> None:
         optional_passthrough_codes = {
             case["expect"]["code"]
             for case in self.data["domainCases"]
-            if case["mode"] == "OPTIONAL" and case["expect"]["kind"] == "passthrough_error"
+            if case["mode"] == "optional" and case["expect"]["kind"] == "passthrough_error"
         }
         required = {
             "DNSResolution",
@@ -196,6 +201,8 @@ class TestKnownVerifierVectors(unittest.TestCase):
         required_http_ids = {
             "http-multi-signature-record-not-found-optional",
             "http-multi-signature-record-not-found-strict",
+            "http-oversized-multi-signature-record-not-found-optional",
+            "http-unparseable-signature-input-record-not-found-optional",
             "http-repeated-blank-case-variant-headers-optional",
             "http-repeated-mixed-blank-and-value-partial-optional",
             "http-ows-at-16kib-limit-optional",
@@ -207,24 +214,6 @@ class TestKnownVerifierVectors(unittest.TestCase):
             required_http_ids.issubset(http_ids),
             f"missing interoperability HTTP vectors: {required_http_ids - http_ids}",
         )
-
-    def test_vendored_sdk_copies_match_canonical_when_present(self) -> None:
-        """Whenever an SDK checkout contains a vendored copy, it MUST match canonical byte-for-byte."""
-        for sdk_name, env_var, rel_path in VENDORED_SDK_LOCATIONS:
-            candidates: list[pathlib.Path] = []
-            env_dir = os.environ.get(env_var)
-            if env_dir:
-                candidates.append(pathlib.Path(env_dir) / rel_path)
-            else:
-                default_checkout = REPO_ROOT / "sdks" / f"dnsid-{sdk_name}" / rel_path
-                candidates.append(default_checkout)
-            for vendored in candidates:
-                if vendored.is_file():
-                    self.assertEqual(
-                        vendored.read_bytes(),
-                        self.raw_bytes,
-                        f"vendored {sdk_name} fixture {vendored} drifted from canonical {FIXTURE_PATH}",
-                    )
 
 
 if __name__ == "__main__":

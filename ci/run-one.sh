@@ -21,7 +21,6 @@ fi
 
 case "$sdk" in
   go) export DNSID_GO_DIR="$dir" ;;
-  ts) export DNSID_TS_DIR="$dir" ;;
   py) export DNSID_PY_DIR="$dir" ;;
 esac
 "$venv/bin/python" harness/generate_wba_fixtures.py --check

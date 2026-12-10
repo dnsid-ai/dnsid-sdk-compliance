@@ -214,9 +214,10 @@ Normative constructor and forwarding rules:
    `StatusUnavailable`, `TLSError`, `FetchPolicyDenied`, `HTTPError`,
    `KeyAgeExceeded`, `StatusNotActive`, `LogError` (including `TERMINAL_STATE`
    and all other lifecycle error categories), `CounterpartyNotAccepted`,
-   `DeadlineExceeded`, `ArgumentError`, `ValidationError`, `ParseError`, and
-   context/async cancellation — propagate the underlying error **unchanged** in
-   both `STRICT` and `OPTIONAL` modes and MUST NOT invoke `onUnregistered`.
+   `ArgumentError`, `ValidationError`, `ParseError`, application-profile token
+   errors, and binding-native deadline/cancellation errors — propagate the
+   underlying error **unchanged** in both `STRICT` and `OPTIONAL` modes and
+   MUST NOT invoke `onUnregistered`.
 
 ### Non-Conflation Matrix
 
@@ -228,12 +229,12 @@ Normative constructor and forwarding rules:
 | `VerificationError(DNSResolution)` | Propagate unchanged | Propagate unchanged | DNS timeout / SERVFAIL / network / invalid TTL — never assume unregistered |
 | `VerificationError(DNSSECFailed)` | Propagate unchanged | Propagate unchanged | Possible DNS spoofing or unsigned NXDOMAIN under `REQUIRED` DNSSEC |
 | `VerificationError(RecordInvalid)` | Propagate unchanged | Propagate unchanged | Malformed `_dnsid` TXT record or invalid JWKS/status payload |
-| `VerificationError(SignatureInvalid)` / `MalformedToken` / `KeyNotFound` | Propagate unchanged | Propagate unchanged | Forged, tampered, partial, expired, or unresolvable signature |
+| `VerificationError(SignatureInvalid)` / `KeyNotFound` / application-profile token errors | Propagate unchanged | Propagate unchanged | Forged, tampered, partial, expired, malformed, or unresolvable signature |
 | `VerificationError(StatusNotActive)` (`REVOKED`, `RETIRED`, `PENDING`, `PROVISIONING`, `VERIFYING`) | Propagate unchanged (preserving `AgentState`) | Propagate unchanged (preserving `AgentState`) | Known identity is not active — MUST NOT be downgraded to `UNREGISTERED` |
 | `VerificationError(LogError)` (including `TERMINAL_STATE`, `CHAIN_CONTINUITY`, etc.) | Propagate unchanged | Propagate unchanged | Lifecycle-log or checkpoint integrity failure |
 | `VerificationError(JWKSUnavailable)` / `StatusUnavailable` / `TLSError` / `FetchPolicyDenied` / `HTTPError` | Propagate unchanged | Propagate unchanged | Transient fetch or transport/TLS/policy failure |
 | `VerificationError(KeyAgeExceeded)` / `CounterpartyNotAccepted` | Propagate unchanged | Propagate unchanged | Policy rejection on a registered identity |
-| `VerificationError(DeadlineExceeded)` / context or async cancellation | Propagate unchanged | Propagate unchanged | Caller deadline/cancellation MUST NOT become `UNREGISTERED` |
+| Binding-native deadline expiration / context or async cancellation | Propagate unchanged | Propagate unchanged | Caller deadline/cancellation MUST NOT become `UNREGISTERED` |
 | `ArgumentError` / `ValidationError` / `ParseError` | Propagate unchanged | Propagate unchanged | Malformed caller input (e.g., empty/invalid domain, nil request) |
 
 ### HTTP Request Verification (`VerifyHTTPRequest`)
@@ -248,9 +249,9 @@ follow this exact sequence:
    `ArgumentError`.
 2. **Honor cancellation/deadline first:** If the invocation's context, abort
    signal, or verification budget is already canceled or expired, fail
-   immediately with the cancellation or `DeadlineExceeded` error BEFORE header
-   inspection. MUST NOT return `UNREGISTERED` (`allowed: true`) on a canceled or
-   timed-out call.
+   immediately with the binding's native cancellation or deadline error BEFORE
+   header inspection. MUST NOT return `UNREGISTERED` (`allowed: true`) on a
+   canceled or timed-out call.
 3. **Inspect `Signature` and `Signature-Input` header presence** using ASCII
    case-insensitive header name matching:
    - **Exact HTTP OWS definition (RFC 9110 §5.6.3):** A header field value is
@@ -289,17 +290,21 @@ follow this exact sequence:
    - On success (with non-null `VerifiedDomain`): return `VERIFIED`
      (`allowed: true`) without invoking `onUnregistered`.
    - On `VerificationError(RecordNotFound)` (not caused by cancellation or
-     `DeadlineExceeded`): parse `Signature-Input` using RFC 8941
+     deadline expiration): parse `Signature-Input` using RFC 8941
      `ParseSignatureInput` and `ParseKeyId` (enforcing the 246-octet agent FQDN
      limit and rejecting `#` within the `kid` portion).
-     - **Multi-signature non-masking:** If `Signature-Input` contains more than
-       one signature member, fail closed and propagate the underlying error
-       unchanged. This prevents a multi-signature request combining a forged,
-       revoked, or DNSSEC-failed signature with an unregistered domain from
-       being downgraded to `UNREGISTERED` (`allowed: true` in `OPTIONAL` mode).
-     - Otherwise (single signature member): extract `subject` if `ParseKeyId`
-       yields a valid normalized agent FQDN (omit `subject` otherwise) and emit
-       `UNREGISTERED` with `reason = RECORD_NOT_FOUND`,
+     - **Multi-signature, oversized, and unparseable fail-closed rule:** If
+       `Signature-Input` exceeds 16 KiB (`16384` bytes), fails RFC 8941
+       dictionary parsing, or does not contain **exactly one** signature
+       member, fail closed and propagate the underlying error unchanged. This
+       prevents a multi-signature request (including one padded past 16 KiB
+       when an underlying verifier allows larger combined headers) from
+       combining a forged, revoked, or DNSSEC-failed signature with an
+       unregistered domain and downgrading to `UNREGISTERED` (`allowed: true`
+       in `OPTIONAL` mode).
+     - Otherwise (confirmed single signature member): extract `subject` if
+       `ParseKeyId` yields a valid normalized agent FQDN (omit `subject`
+       otherwise) and emit `UNREGISTERED` with `reason = RECORD_NOT_FOUND`,
        `registrationUrl = REGISTRATION_URL`, and `cause = underlyingError`.
    - On any other error: propagate unchanged in both `STRICT` and `OPTIONAL`
      modes.
@@ -389,12 +394,14 @@ field (`status`, `allowed`, `registrationUrl`, `reason`, `subject`, `code`,
 ### Harness Execution & Vendored Sync
 
 `harness/test_known_verifier_vectors.py` validates the canonical fixture
-schema/invariants and enforces byte-for-byte equality against vendored SDK
-copies whenever SDK checkouts are supplied (`DNSID_GO_DIR`, `DNSID_TS_DIR`,
-`DNSID_PY_DIR`). The vectors are executed natively by each binding's test suite
-(see [`implementations/`](implementations/README.md)) rather than via
-`harness/run.py` SDK adapter ops; compliance CI results in `report.md` do not
-execute this product-profile suite directly.
+schema and invariants without SDK dependencies. Standalone
+`harness/check_known_verifier_sync.py` checks byte-for-byte parity between the
+canonical fixture and vendored SDK copies (`DNSID_GO_DIR`, `DNSID_TS_DIR`,
+`DNSID_PY_DIR`) outside the base-ref compliance ratchet so future fixture
+updates do not deadlock SDK PRs. The vectors are executed natively by each
+binding's test suite (see [`implementations/`](implementations/README.md))
+rather than via `harness/run.py` SDK adapter ops; compliance CI results in
+`report.md` do not execute this product-profile suite directly.
 
 ### Required Native-Test Checklist
 

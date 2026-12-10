@@ -435,34 +435,56 @@ underlying classification. Detailed precedence and fallback rules are owned by
 
 [`known-verifier.json`](known-verifier.json) tests the product-profile verifier
 wrapper defined in [`14-known-verifier.md`](../14-known-verifier.md). It covers
-54 vectors across four groups (`domainCases`, `httpCases`, `sequenceCases`, and
+57 vectors across four groups (`domainCases`, `httpCases`, `sequenceCases`, and
 `constructorCases`): domain verification (`VerifyDomain`), inbound HTTP request
 verification (`VerifyHTTPRequest`), exact RFC 9110 OWS vs. non-OWS header
 handling, repeated/case-variant header lines, the 16 KiB (`16384` vs. `16385`
-bytes) header bound, multi-signature non-masking, partial-header and
-malformed-header fail-closed behavior, strict non-conflation of
-`RecordNotFound` vs. transient DNS/network/HTTP failures, TLS/fetch-policy
-errors, deadlines and cancellation precedence, revoked/retired `StatusNotActive`
-(`AgentState`), lifecycle `LogError` (`TERMINAL_STATE`), `STRICT` vs. `OPTIONAL`
-gate modes, `onUnregistered` hook invocation and error propagation
-(`observerCalls` on single-step cases; `observerCallsDelta` and
-`observerCallsTotal` on multi-step `sequenceCases`), non-caching across
-subsequent publication, and constructor validation. All `UNREGISTERED`
-expectations assert the compiled-in `https://knownsystems.ai/register` constant.
+bytes) header bound, multi-signature/oversized/unparseable `Signature-Input`
+fail-closed behavior, partial-header and malformed-header fail-closed behavior,
+strict non-conflation of `RecordNotFound` vs. transient DNS/network/HTTP
+failures, TLS/fetch-policy errors, deadlines and cancellation precedence,
+revoked/retired `StatusNotActive` (`AgentState`), lifecycle `LogError`
+(`TERMINAL_STATE`), `strict` vs. `optional` gate modes, `onUnregistered` hook
+invocation and error propagation (`observerCalls` on single-step cases;
+`observerCallsDelta` and `observerCallsTotal` on multi-step `sequenceCases`),
+non-caching across subsequent publication, and constructor validation
+(including unknown and non-canonical uppercase mode strings). All
+`UNREGISTERED` expectations assert the compiled-in
+`https://knownsystems.ai/register` constant.
+
+**Fixture field encoding:**
+- `mode`: exact canonical lowercase string (`"strict"` or `"optional"`) passed
+  directly to each binding's mode constructor/config; invalid values in
+  `constructorCases` (`"permissive"`, `"STRICT"`) are passed verbatim and MUST
+  fail with `ArgumentError`.
+- `headers` / `headerEntries` / `headerRepeat`: `headers` is a single-value
+  map; `headerEntries` is an ordered list of `[name, value]` pairs for repeated
+  or case-variant headers; `headerRepeat` maps header names to
+  `{ "prefix"?, "char", "count", "suffix"? }` to materialize exact-length
+  boundary values (such as 16,384 vs. 16,385 bytes).
+- `canceled` (bool): when `true`, invoke with an already-canceled context,
+  aborted `AbortSignal`, or canceled verification budget.
+- `onUnregisteredError` (bool): when `true`, the configured `onUnregistered`
+  observer raises/panics with a sentinel error that MUST propagate unchanged.
+- `constructorCases.operation`: when omitted, expect `ArgumentError` at
+  construction; when `"verify_http_request"`, construct without `httpVerifier`
+  and expect `ArgumentError` when invoking `VerifyHTTPRequest`.
 
 **Execution boundary:** `known-verifier.json` is executed natively by each
 SDK's own test suite against its vendored copy rather than via `harness/run.py`
 SDK adapter ops, so `report.md` does not run this product-profile suite
-directly. `harness/test_known_verifier_vectors.py` validates fixture invariants
-and enforces byte-for-byte parity against vendored SDK copies whenever
-`DNSID_GO_DIR`, `DNSID_TS_DIR`, or `DNSID_PY_DIR` contains a vendored copy.
-Language-runtime behaviors beyond static JSON (async hooks, `fl=mtls`,
-concurrency, budget overrun, real `IdentityManager` E2E) are required by the
-native-test checklist in
+directly. `harness/test_known_verifier_vectors.py` validates canonical fixture
+invariants without SDK dependencies, and standalone
+`harness/check_known_verifier_sync.py` verifies byte-for-byte parity against
+vendored SDK copies (`DNSID_GO_DIR`, `DNSID_TS_DIR`, `DNSID_PY_DIR`) outside
+the base-ref compliance ratchet. Language-runtime behaviors beyond static JSON
+(async hooks, `fl=mtls`, concurrency, budget overrun, real `IdentityManager`
+E2E) are required by the native-test checklist in
 [`14-known-verifier.md`](../14-known-verifier.md#required-native-test-checklist).
 
-Validate the fixture structure (and vendored copy sync when SDK dirs are set):
+Validate the canonical fixture and check vendored SDK parity:
 
 ```sh
 python3 -m unittest harness/test_known_verifier_vectors.py
+python3 harness/check_known_verifier_sync.py
 ```

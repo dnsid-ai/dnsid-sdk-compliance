@@ -136,10 +136,10 @@ def load_semantic_suites() -> list[dict]:
     loaded.add("web-bot-auth.json")
     # Negotiated response cases are loaded by negotiated_vectors.py.
     loaded.add("negotiated-response-signatures.json")
-    # Known Verifier Extension cases are validated (and checked for vendored byte
-    # parity when SDK checkouts are present) by test_known_verifier_vectors.py,
-    # and executed natively by each SDK's test suite rather than harness/run.py
-    # SDK adapter ops.
+    # Known Verifier Extension cases are validated by test_known_verifier_vectors.py
+    # (and synced via standalone harness/check_known_verifier_sync.py outside the
+    # base-ref ratchet), and executed natively by each SDK's test suite rather
+    # than harness/run.py SDK adapter ops.
     loaded.add("known-verifier.json")
     available = {path.name for path in CONFORMANCE_DIR.glob("*.json")}
     if loaded != available:
