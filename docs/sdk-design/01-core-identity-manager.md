@@ -1414,9 +1414,10 @@ use `validated`. Deployments that require DNS-rooted origin authentication use
 
 ### Initial Setup of Local Identity
 
-This is the publisher-owned flow. Known Foundry's registry-held entity signing and
-publication use [Create/Active](13-known-foundry.md) in a separate module above core, with
-durable key/proof/issuance recovery and independent public readiness checks.
+This is the publisher-owned flow. External setup workflows may compose public
+registry, provider, and issuance APIs for delegated entity signing and publication.
+Their product handles, durable setup stores, and readiness policy remain outside
+core. The core construction and verification contracts stay unchanged.
 
 #### KMS-first operational key creation
 
