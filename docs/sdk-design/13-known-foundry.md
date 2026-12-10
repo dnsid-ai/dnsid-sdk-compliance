@@ -151,10 +151,16 @@ fails before creation.
 The entity key comes from `publicationConfig.ekUrl`. The Foundry facade does not
 accept ordinary `domain`, `rootDomain`, or `governanceDomain` selectors.
 
-Log trust requires explicit `logTrust` or an injected `LogRegistry`. Checkpoint stores
-follow [12](12-configuration-loading.md#construction). All SDK networking uses the
-loaded transport settings. Public checks use a separate client without credentials;
-registry credentials never reach DNS, public JWKS, status, or log hosts, or redirects.
+Log trust defaults to DNSid-managed trust (`logTrust.managed = true`, backed by
+the embedded managed verification catalog from
+[11](11-c2sp-tlog-binding.md#dnsid-managed-trust)) when neither `logTrust` nor an
+injected `LogRegistry` is supplied. Explicit `logTrust` selections (including
+empty or invalid objects such as `managed: false` or multiple variants) are
+validated strictly, and an injected `LogRegistry` takes precedence. Checkpoint
+stores follow [12](12-configuration-loading.md#construction). All SDK networking
+uses the loaded transport settings. Public checks use a separate client without
+credentials; registry credentials never reach DNS, public JWKS, status, or log
+hosts, or redirects.
 
 The registry is trusted to allocate the domain and to sign publication with the
 entity key. Before completion, `Active` verifies that signed `ku` serves the
