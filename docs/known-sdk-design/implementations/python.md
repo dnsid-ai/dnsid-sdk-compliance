@@ -21,16 +21,15 @@ Publish a separate distribution/import surface. Remove private SDK helper import
 
 The draft verifier implementation is [dnsid-py#166](https://github.com/dnsid-ai/dnsid-py/pull/166). It is a source for extraction,
 not evidence of a released external Known package. Review against
-[public SDK integration](../09-sdk-integration.md) and execute the
-[Known conformance suite](../conformance/README.md) before updating status.
+[public SDK integration](../09-sdk-integration.md) before updating status.
 
 | Requirement | Status |
 |---|---|
 | Independently installable Known artifacts using supported public DNSid releases | TBD |
 | Known-owned configuration and no reverse imports/re-exports | TBD |
-| Verifier-only dependency isolation, vectors, and required native checks | TBD |
+| Verifier-only dependency isolation | TBD |
 | Recovery-document and default-directory continuity after extraction | TBD |
-| Supported server revision and hosted Foundry acceptance | TBD |
+| Supported server revision | TBD |
 
 ## Historical Foundry Coverage
 
@@ -52,7 +51,7 @@ not evidence of a released external Known package. Review against
 | Default durable store and exclusive locks | [Foundry: Default durable store and exclusive locks](../04-storage-and-recovery.md) | Implemented on reviewed POSIX path: default digest paths, owner-only files, process locks, atomic file/directory fsync and lock-owned access (`dnsid/foundry/store.py:261`, `:280`, `:344`, `:406`). | macOS native tests passed; Windows ACL/directory durability and destructive crash behavior not established. |
 | Portable recovery document | [Foundry: Portable recovery document](../04-storage-and-recovery.md#portable-recovery-document) | Implemented: schema/phase/Unicode/duplicate validation, canonical export, base64url, unknown preservation and conflicting-import rejection (`dnsid/foundry/store.py:76`, `:90`, `:376`, `:383`). | Cross-binding recovery-document import/export was not executed. |
 | Finite deadlines and structured errors | [Foundry: Finite deadlines and structured errors](../01-foundry.md#retry-deadlines-and-errors) | Implemented: whole-call budget, provider guards, bounded polling and typed facts/status/code/resumability (`dnsid/foundry/_workflow.py:137`, `:299`, `:1065`; `dnsid/foundry/_signing.py:19`; `dnsid/foundry/errors.py:10`). | Non-cooperative cloud calls retain their own native timeout. |
-| Server release gate, CLI and shared hosted acceptance | [Foundry: Server release gate, CLI and shared hosted acceptance](../conformance/README.md#foundry-implementation-acceptance-checklist) | Partial: native source tests pass; distribution excludes Foundry (`pyproject.toml:70`, `:74`; `tests/test_foundry_config.py:1`). | No released supported server revision, shared hosted daily run, or external CLI create/rerun/retire validation established. |
+| Server release gate, CLI and shared hosted acceptance | [Foundry: Server release gate, CLI and shared hosted acceptance](../07-server-requirements.md#release-preconditions) | Partial: native source tests pass; distribution excludes Foundry (`pyproject.toml:70`, `:74`; `tests/test_foundry_config.py:1`). | No released supported server revision, shared hosted daily run, or external CLI create/rerun/retire validation established. |
 
 
 ### Historical Configuration Coupling

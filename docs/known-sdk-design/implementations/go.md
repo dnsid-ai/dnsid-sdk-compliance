@@ -21,16 +21,15 @@ Use a separate Go module. Remove SDK internal imports from signing and JSON vali
 
 The draft verifier implementation is [dnsid-go#195](https://github.com/dnsid-ai/dnsid-go/pull/195). It is a source for extraction,
 not evidence of a released external Known package. Review against
-[public SDK integration](../09-sdk-integration.md) and execute the
-[Known conformance suite](../conformance/README.md) before updating status.
+[public SDK integration](../09-sdk-integration.md) before updating status.
 
 | Requirement | Status |
 |---|---|
 | Independently installable Known artifacts using supported public DNSid releases | TBD |
 | Known-owned configuration and no reverse imports/re-exports | TBD |
-| Verifier-only dependency isolation, vectors, and required native checks | TBD |
+| Verifier-only dependency isolation | TBD |
 | Recovery-document and default-directory continuity after extraction | TBD |
-| Supported server revision and hosted Foundry acceptance | TBD |
+| Supported server revision | TBD |
 
 ## Historical Foundry Coverage
 
@@ -52,7 +51,7 @@ not evidence of a released external Known package. Review against
 | Default durable store and exclusive locks | [Foundry: Default durable store and exclusive locks](../04-storage-and-recovery.md) | Implemented on reviewed platform: digest-keyed default directory, lease-serialized saves, process locks, owner-only atomic fsync writes (`foundry/store.go:42`, `:59`, `:133`, `:297`; `foundry/lock_unix.go:38`, `:46`). | Tagged native/race tests passed on macOS; no cross-platform or destructive crash validation. |
 | Portable recovery document | [Foundry: Portable recovery document](../04-storage-and-recovery.md#portable-recovery-document) | Implemented: strict schema/phase/Unicode/duplicates, public-only bindings, base64url, JCS and unknown preservation (`foundry/document.go:86`, `:155`, `:181`, `:210`; `foundry/json.go:162`, `:221`). | Cross-binding recovery-document import/export was not executed. |
 | Finite deadlines and structured errors | [Foundry: Finite deadlines and structured errors](../01-foundry.md#retry-deadlines-and-errors) | Implemented: whole-call contexts, bounded polling/provider guards and typed phase/facts/status/code/resumability (`foundry/timing.go:15`, `:27`; `foundry/signing.go:170`; `foundry/errors.go:29`; `foundry/foundry.go:532`). | Non-cancellable providers still need their own finite timeout. |
-| Server release gate, CLI and shared hosted acceptance | [Foundry: Server release gate, CLI and shared hosted acceptance](../conformance/README.md#foundry-implementation-acceptance-checklist) | Partial: build-gated source and native fake-registry recovery scenarios (`foundry/foundry.go:1`; `foundry/foundry_test.go:1`, `foundry/recovery_test.go:1`). | No released supported server revision, shared hosted daily run, or external CLI create/rerun/retire validation established. |
+| Server release gate, CLI and shared hosted acceptance | [Foundry: Server release gate, CLI and shared hosted acceptance](../07-server-requirements.md#release-preconditions) | Partial: build-gated source and native fake-registry recovery scenarios (`foundry/foundry.go:1`; `foundry/foundry_test.go:1`, `foundry/recovery_test.go:1`). | No released supported server revision, shared hosted daily run, or external CLI create/rerun/retire validation established. |
 
 
 ### Historical Configuration Coupling

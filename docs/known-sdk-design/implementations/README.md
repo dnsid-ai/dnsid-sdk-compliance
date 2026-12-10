@@ -28,8 +28,5 @@ paths and line numbers. Use `TBD`, `Implemented`, `Partial`, `Missing`, or
 `Not applicable`; distinguish native mocks from hosted server evidence. Do not
 advance an old baseline or relabel a draft PR as merged without reviewing it.
 
-Review the [integration prerequisites](../09-sdk-integration.md) and
-[product acceptance suite](../conformance/README.md), including every verifier
-group, runtime checks, and state continuity. Core compliance reports are not
-Known product evidence. The Known test and release pipeline must stand on its
-own and may consume public DNSid artifacts without modifying the core harness.
+Review the [integration prerequisites](../09-sdk-integration.md) before updating
+coverage. Core compliance reports are not Known product evidence.

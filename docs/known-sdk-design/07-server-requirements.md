@@ -122,30 +122,7 @@ Open for E2: which failures can resume, how an attempt is abandoned, when a name
 domain is released, whether a new key is enough replacement intent, and how long
 historical keys (including rotated keys) are retained for lookup.
 
-## Acceptance Checks
-
-Use real PostgreSQL and the shipped server, with Temporal and provider fixtures where
-needed. Record server and SDK revisions.
-
-- [ ] SR-1: tenant isolation, gates, and quotas hold independently of authentication;
-  an org API key can read onboarding.
-- [ ] SR-2/SR-3: concurrent matching creates yield one identity, domain, key, and
-  handoff; conflicts change nothing.
-- [ ] SR-3: interruption before or after commit recovers without a client call;
-  completed work does not relaunch.
-- [ ] SR-4: replay-cache expiry, restarts, lost responses, and deletion cause no
-  reallocation or revival.
-- [ ] SR-5: the SDK flow creates, replays, proves, and restarts; a replay without
-  local state returns ID, domain, and status, then completes proof. After rotation,
-  a replay with the current key returns the existing `READY` identity with 202.
-- [ ] SR-6: interrupted submissions reuse exact bytes; a competing
-  signature is rejected and its replica recovers the accepted entry;
-  invalid then valid submission succeeds.
-- [ ] SR-7: all error and customer-action cases return structured outcomes; public
-  `ACTIVE` is checked separately from `READY`.
-- [ ] SR-8 (separate gate): replacement and late retries keep terminal history and
-  allocate exactly one new domain.
-- [ ] E5: Go, Python, TypeScript, and CLI pass the shared hosted scenarios.
+## Release Preconditions
 
 Initial create needs SR-1 through SR-7 and refusal of terminal replacement: for a
 REVOKED or RETIRED name, the server returns a terminal error for a new or unrelated

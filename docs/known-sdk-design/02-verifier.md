@@ -12,6 +12,8 @@ When a relying party verifies an inbound agent domain or RFC 9421-signed HTTP
 request through the open-source DNSid SDK, a missing `_dnsid` TXT record returns
 `VerificationError(RecordNotFound)` (NXDOMAIN or NODATA), and an unsigned HTTP
 request returns a malformed/missing-signature error.
+This design does not add a hosted verification endpoint; its response schema
+remains an [open product decision](08-open-questions.md#known-verifier).
 
 The **Known Verifier Extension** provides a thin, verify-only wrapper around
 open-source DNSid verification that gives relying parties:
@@ -280,6 +282,7 @@ follow this exact sequence:
    `httpVerifier.VerifySignedHttpRequest(request, peerCert)`:
    - On success (with non-null `VerifiedDomain`): return `VERIFIED`
      (`allowed: true`) without invoking `onUnregistered`.
+   - On a null result without an error: fail closed with a hard error.
    - On `VerificationError(RecordNotFound)` (not caused by cancellation or
      `DeadlineExceeded`): parse `Signature-Input` using RFC 8941
      `ParseSignatureInput` and `ParseKeyId` (enforcing the 246-octet agent FQDN
@@ -297,6 +300,10 @@ follow this exact sequence:
      modes.
 
 ### Emitting `UNREGISTERED` & `onUnregistered` Hook Semantics
+
+Before emitting `UNREGISTERED`, check the invocation's cancellation and deadline,
+including after a synchronous adapter returns to an async wrapper. If canceled or
+expired, propagate that error without invoking `onUnregistered`.
 
 Whenever `UNREGISTERED` is emitted:
 
@@ -366,39 +373,3 @@ Whenever `UNREGISTERED` is emitted:
   rate limits to prevent log amplification and DNS lookup floods.
 - **No unbounded header scanning:** Pre-inspection bounds header length to
   16 KiB (`16384` bytes) and uses linear-time OWS scanning (`O(n)`).
-
-## Conformance Verification
-
-Every Known binding MUST pass the [Known conformance suite](conformance/README.md)
-and the native checks below. The suite owns vector execution, expected-field
-assertions, fixture validation, and copy parity.
-This design does not add a hosted verification endpoint; its response schema
-remains an [open product decision](08-open-questions.md#known-verifier).
-
-### Required Native-Test Checklist
-
-Because static JSON vectors cannot exercise language-runtime concurrency,
-budget enforcement, or live core-SDK wiring, every binding MUST ALSO cover
-the following in its native test suite:
-
-1. **Async hook & event-mutation safety:** `onUnregistered` async hooks are
-   awaited before returning/throwing (or async callables are rejected with
-   `ArgumentError` at construction), and mutating `UnregisteredEvent` inside
-   the hook does not affect the returned outcome or error.
-2. **Per-invocation `peerCert` / `fl=mtls` forwarding:** `VerifyDomain` and
-   `VerifyHTTPRequest` preserve `fl=mtls` enforcement across fallback resolvers
-   and cache hits.
-3. **Defensive fail-closed on buggy custom adapters:** A custom resolver or
-   `httpVerifier` returning null without an error fails closed, and a custom
-   `httpVerifier` returning success on partial headers fails closed.
-4. **Budget overrun suppression:** When a verification budget or deadline
-   expires (including a sync-only adapter invoked from an async wrapper),
-   `onUnregistered` MUST NOT fire after expiry.
-5. **Concurrent safety:** Parallel verification calls across mixed `VERIFIED`,
-   `UNREGISTERED`, and error paths pass under race detection / multi-threaded
-   or concurrent async execution.
-6. **End-to-end integration & core isolation:** Real core `IdentityManager` +
-   RFC 9421 HTTP signature verifier end-to-end tests pass, and core open-source
-   packages are verified not to export `REGISTRATION_URL` or `UNREGISTERED`.
-7. **Linear-time header scanning:** Large OWS headers (e.g., 50 KiB spaces)
-   complete in linear time without regex backtracking.

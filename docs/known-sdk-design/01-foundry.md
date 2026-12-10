@@ -130,7 +130,7 @@ normalize, or re-case names before hashing, storage, transmission, or comparison
 
 Names are account handles, not domains, and are not published. Use digests or safe
 encodings for storage keys and escape names in diagnostics. Any further name policy
-needs an agreed server rule and shared vectors.
+requires an agreed server rule.
 
 ## Configuration and Trust
 
@@ -171,9 +171,9 @@ and `Create` returns the resumable not-ready error before any mutation. This rej
 that are not Identity Digital. It does not detect an Identity Digital server
 without Foundry named create.
 
-There is no other runtime capability check. A released Foundry adapter targets a server
-contract that has passed
-[server acceptance](07-server-requirements.md#acceptance-checks).
+There is no other runtime capability check. A released Foundry adapter targets a
+server contract that satisfies the
+[release preconditions](07-server-requirements.md#release-preconditions).
 Record the supported server revision with each SDK release. Do not enable creation
 against the ordinary 24-hour replay-cache contract. If E2/E5 agree a version or
 capability negotiation, unsupported servers must fail before mutation. Replacement
@@ -376,6 +376,4 @@ codes. Keep all other server codes unchanged.
 ## Related Contracts
 
 [Storage and recovery](04-storage-and-recovery.md), [CLI and quick starts](05-cli-and-quick-starts.md),
-[security](06-security.md), and the [shared acceptance scenarios](conformance/README.md#foundry-workflow-scenarios)
-complete this workflow. The [implementation acceptance checklist](conformance/README.md#foundry-implementation-acceptance-checklist)
-is a Known SDK release requirement, not a DNSid SDK compliance requirement.
+and [security](06-security.md) complete this workflow.

@@ -21,16 +21,15 @@ Publish separate Foundry and Verify entry points/packages with no eager creation
 
 The draft verifier implementation is [dnsid-ts#193](https://github.com/dnsid-ai/dnsid-ts/pull/193). It is a source for extraction,
 not evidence of a released external Known package. Review against
-[public SDK integration](../09-sdk-integration.md) and execute the
-[Known conformance suite](../conformance/README.md) before updating status.
+[public SDK integration](../09-sdk-integration.md) before updating status.
 
 | Requirement | Status |
 |---|---|
 | Independently installable Known artifacts using supported public DNSid releases | TBD |
 | Known-owned configuration and no reverse imports/re-exports | TBD |
-| Verifier-only dependency isolation, vectors, and required native checks | TBD |
+| Verifier-only dependency isolation | TBD |
 | Recovery-document and default-directory continuity after extraction | TBD |
-| Supported server revision and hosted Foundry acceptance | TBD |
+| Supported server revision | TBD |
 
 ## Historical Foundry Coverage
 
@@ -52,7 +51,7 @@ not evidence of a released external Known package. Review against
 | Default durable store and exclusive locks | [Foundry: Default durable store and exclusive locks](../04-storage-and-recovery.md) | Implemented on reviewed platform: digest paths, default directory, exclusive lock directories, owner-only atomic fsync saves and pending-write drain (`packages/foundry/src/store.ts:191`, `:199`, `:251`, `:329`). | PID lock recovery assumes one host/PID namespace (`:322`); shared storage needs an injected store. |
 | Portable recovery document | [Foundry: Portable recovery document](../04-storage-and-recovery.md#portable-recovery-document) | Implemented: strict schema/phase/Unicode/duplicates, canonical export, base64url, import conflict and unknown preservation (`packages/foundry/src/store.ts:102`, `:176`, `:275`, `:283`). | Cross-binding recovery-document import/export was not executed. |
 | Finite deadlines and structured errors | [Foundry: Finite deadlines and structured errors](../01-foundry.md#retry-deadlines-and-errors) | Implemented: Deadline, provider guards, bounded retry and typed phase/facts/status/code/resumability (`packages/foundry/src/errors.ts:1`; `packages/foundry/src/index.ts:580`, `:665`, `:675`). | Native transport calls must also have finite timeouts. |
-| Server release gate, CLI and shared hosted acceptance | [Foundry: Server release gate, CLI and shared hosted acceptance](../conformance/README.md#foundry-implementation-acceptance-checklist) | Partial: private package with native store/workflow/recovery tests (`packages/foundry/package.json:5`; `test/foundry.test.ts:1`, `test/foundry-store.test.ts:1`). | No released supported server revision, shared hosted daily run, or external CLI create/rerun/retire validation established. |
+| Server release gate, CLI and shared hosted acceptance | [Foundry: Server release gate, CLI and shared hosted acceptance](../07-server-requirements.md#release-preconditions) | Partial: private package with native store/workflow/recovery tests (`packages/foundry/package.json:5`; `test/foundry.test.ts:1`, `test/foundry-store.test.ts:1`). | No released supported server revision, shared hosted daily run, or external CLI create/rerun/retire validation established. |
 
 
 ### Historical Configuration Coupling

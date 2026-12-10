@@ -7,8 +7,8 @@ the external SDK; it does not claim that extraction or publication is complete.
 
 The dependency is one way. Known imports public DNSid SDK APIs and links to their
 [design contracts](../sdk-design/README.md). The DNSid SDK design neither imports
-Known nor links back to this directory. Product requirements, fixtures, release
-gates, and implementation planning live here.
+Known nor links back to this directory. Product requirements and extraction
+planning live here.
 
 ## Document Set
 
@@ -23,7 +23,6 @@ gates, and implementation planning live here.
 | [07-server-requirements.md](07-server-requirements.md) | Foundry server assumptions, historical evidence, acceptance gates, and replacement restrictions. |
 | [08-open-questions.md](08-open-questions.md) | Product and distribution decisions that remain open. |
 | [09-sdk-integration.md](09-sdk-integration.md) | Public dependency boundary, extraction prerequisites, and package/release checks. |
-| [conformance/](conformance/README.md) | Product-owned workflow scenarios and Known Verify vectors. |
 | [implementations/](implementations/README.md) | Per-binding extraction plans and historical product evidence. |
 
 ## Reused DNSid Contracts
@@ -76,5 +75,3 @@ Known Verify accepts a valid DNSid identity under the supplied resolver's policy
 it does not require a Known account or a Foundry-issued identity. `UNREGISTERED`
 means missing HTTP-signature evidence or an absent DNSid record, not absence of
 a Known customer account. Product registration never becomes protocol authority.
-
-Product CI requirements are in [Known conformance](conformance/README.md).

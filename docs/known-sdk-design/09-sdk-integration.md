@@ -73,27 +73,16 @@ and product examples to import the new distribution directly. Preserve public
 recovery data and replay keys under [04](04-storage-and-recovery.md#package-extraction);
 a package rename must not be interpreted as a new setup operation.
 
-## Acceptance and Release
+## Release Requirements
 
-Before release, each binding must demonstrate:
+Published Known artifacts depend on supported DNSid artifacts without sibling
+checkouts, workspace aliases, or private imports. The Known wrapper makes no
+credential/environment reads or product network calls on import.
 
-1. A clean consumer installs the published/packed Known artifact and supported
-   DNSid artifacts without sibling checkouts, workspace aliases, or private imports.
-2. A verifier-only consumer meets the package-boundary rules above. The Known
-   wrapper makes no credential/environment reads or product network calls on import.
-3. [Known Verify conformance](conformance/README.md#known-verify-vectors) passes
-   against real public SDK wiring.
-4. [Foundry scenarios](conformance/README.md#foundry-workflow-scenarios) cover every
-   persistence boundary, replica race, exact-byte recovery, signing gate, and
-   supported server revision. Historical source tests do not establish hosted support.
-5. Existing recovery documents resume after extraction without new keys, new
-   domains, changed derivations, discarded terminal observations, or a changed
-   default state directory.
-6. Core DNSid packages neither import/re-export Known nor expose product config,
-   `UNREGISTERED`, or the registration URL. Core verification behavior is unchanged.
+Existing recovery documents must resume without new keys, new domains, changed
+derivations, discarded terminal observations, or a changed default state directory.
+Core DNSid packages neither import/re-export Known nor expose product config,
+`UNREGISTERED`, or the registration URL. Core verification behavior is unchanged.
 
-Known release records include its revision, exact DNSid dependency revisions,
-artifact versions, supported server revision, native/platform results, and any
-remaining product limitations. Core conformance metadata is not rewritten to
-report product-suite results. Missing prerequisites remain failures or explicit
-unvalidated gates, never a passing release check.
+Release records identify the Known revision, exact DNSid dependency revisions,
+artifact versions, supported server revision, and remaining product limitations.

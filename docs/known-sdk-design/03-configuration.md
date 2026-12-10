@@ -157,18 +157,3 @@ calls. See [signing](01-foundry.md#signing).
 [KnownVerifierConfig](02-verifier.md#types-and-interfaces) is code-only and uses
 caller-supplied DNSid resolver and HTTP verifier objects. It does not consume
 Foundry configuration, registry credentials, key-source settings, or the store.
-
-## Validation Scenarios
-
-| Scenario | Required result |
-|---|---|
-| File, environment plus overlay, or explicit config describes the same setup | Same provider, endpoint, transport, trust, and account expectations; no environment reread. |
-| Known file contains `foundry`; core file contains `foundry` | Known validates and consumes it; core rejects it as unknown. |
-| Unknown top-level or product member, mistyped value, or detectable duplicate | ArgumentError before registry mutation. |
-| Config supplies ordinary identity selectors | ArgumentError before any registry call. |
-| Selected provider is unavailable; caller injects no provider | ArgumentError with install/build remedy; no file fallback. |
-| Caller injects a provider while config names an unavailable provider | Caller provider used; displaced package is not loaded. |
-| Empty provider or saved/current key conflict | KEY_MISSING or binding error; no generation or replacement. |
-| Loaded checkpoint persistence setting | Rejected as unknown; persistence remains an injected object. |
-| Verifier-only import and construction | No Foundry dependency, credential read, store open, registration, or key-provider construction. |
-| Configuration contains a registration URL override | Rejected by verifier configuration validation; compiled-in URL unchanged. |
