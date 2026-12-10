@@ -21,8 +21,8 @@ commits, validation results, and remaining gaps.
 The documents are organized by SDK responsibility:
 
 - DNSid core remains centered on `IdentityManager`.
-- RFC and external-spec helpers are separate profiles built on top of DNSid
-  identity verification.
+- RFC and external-spec helpers are separate profiles. Each profile defines
+  when DNSid identity verification is required.
 
 ## Document Set
 
@@ -40,6 +40,7 @@ The documents are organized by SDK responsibility:
 | [11-c2sp-tlog-binding.md](11-c2sp-tlog-binding.md) | C2SP transparency-log binding: references, envelopes, split signing, prepared submission, tiled-log verification, policy, witnesses, and completeness. |
 | [12-configuration-loading.md](12-configuration-loading.md) | Configuration sources: environment variable schema, deployment file, merge rule, and convenience constructors. Loaders parse; constructors default. |
 | [13-known-foundry.md](13-known-foundry.md) | Known Foundry (Identity Digital product profile, separate module): Create/Active handle, named Live/pool registration, durable proof/issuance recovery, CLI contract, and public readiness. |
+| [14-rfc9449-dpop.md](14-rfc9449-dpop.md) | Initial draft: RFC 9449 proof creation and verification, existing key/JOSE support, OAuth token binding, nonce/replay policy, and open decisions. No implementation claim. |
 | [conformance/](conformance/) | Language-neutral RFC 9421 signature-base, lifecycle reducer, snapshot, and binding-selection vectors shared by SDK implementations. |
 
 Server assumptions for 13 are in
@@ -298,6 +299,11 @@ DNSid core does not depend on any application authentication profile.
   -> 05 named Live/proof workflows and publication
   -> 11 resumable managed issuance
   -> shared key and durable storage interfaces
+
+14 DPoP (initial draft)
+  -> KeyProvider and JWK/thumbprint primitives
+  -> lower-level JOSE primitives, not DNSid JWT/JWS profile methods
+  -> optional 09 OAuth exchange and DNSid-subject verification
 ```
 
 Configuration loading and Known Foundry depend on core, not the reverse.
