@@ -462,8 +462,8 @@ terminal stale-preparation result before any bytes enter the log.
 
 ## Split ISSUANCE Flow
 
-[Known Foundry create](13-known-foundry.md#durable-setup) reuses this
-binding-owned issuance flow with SDK-provided storage/adapters.
+External setup workflows may reuse this binding-owned issuance flow through
+public APIs with caller-provided durable storage and registry adapters.
 
 Delegated issuance commonly places the accountable-entity key at a registry or
 governance service and the operational key at the agent. The SDK flow is:
@@ -625,12 +625,11 @@ the adapter follows them as in
 [05's `v2` Submission Outcomes](05-transport-and-registry.md#v2-submission-outcomes)
 and resends only bytes the server did not take. Validation,
 preparation mismatch, and idempotency mismatch failures are terminal for that
-prepared entry. In [Known Foundry create](13-known-foundry.md#issuance-recovery),
-the SDK MUST recover and verify any accepted ISSUANCE before making the operation
-failure final; a different valid signature from another replica can identify the
-accepted entry without matching the losing submission's hash. Its receipt MUST NOT
-be treated as acceptance of the losing bytes. Unresolved submission remains
-recoverable. An SDK MUST NOT turn an unclassified failure into a fresh rotation
+prepared entry. A different valid signature from another replica can identify an
+accepted logical event without matching the losing submission's hash. Its receipt
+MUST NOT be treated as acceptance of the losing bytes. A higher-level setup
+workflow owns any reconciliation of that competing accepted event. Unresolved
+submission remains recoverable. An SDK MUST NOT turn an unclassified failure into a fresh rotation
 or issuance attempt.
 
 On `v1`, preparation state includes an expiry and the reserved prior-stream revision.

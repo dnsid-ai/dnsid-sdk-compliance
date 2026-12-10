@@ -1,6 +1,6 @@
 # Known Foundry Server Requirements
 
-Server behavior that [Foundry create/active](sdk-design/13-known-foundry.md)
+Server behavior that [Foundry create/active](01-foundry.md)
 depends on. The server contract belongs to
 [E2](https://github.com/Identity-Digital/known-foundry/issues/2) and its SCEN, SPEC,
 and TEST artifacts. This document records what the SDK assumes and what is still
@@ -8,7 +8,8 @@ open. It is not a server specification and does not claim deployed support.
 
 ## Evidence and Ownership
 
-Reviewed 2026-11-05:
+Historical evidence reviewed 2026-11-05; not revalidated by this documentation
+split. These rows do not establish current server support:
 
 | Source | Status |
 |---|---|
@@ -60,7 +61,7 @@ cannot produce the customer countersignature. That step waits for the client.
 ## Existing Account Binding Discovery
 
 The SDK uses `GET /api/v1/org/onboarding` for `org_id`, GI, and entity delegation
-under [05](sdk-design/05-transport-and-registry.md#account-binding-discovery). The
+under [05](../sdk-design/05-transport-and-registry.md#account-binding-discovery). The
 entity key URL comes from `publication_config.ek_url`. No new endpoint is needed.
 Server code accepts org API keys on this read; the spec and tests do not yet.
 
@@ -78,7 +79,7 @@ Final E2 SCENs are the wire authority. Ordinary sandbox registration stays uncha
 | SR-3 | Commit identity, domain reservation or pool assignment, and workflow handoff together. Paid registration waits for proof. Recover unfinished workflows without a client call. | #45, #46, #48. |
 | SR-4 | Identity bindings outlive the replay cache. Delayed requests, cleanup, and terminal transitions never allocate a replacement or revive an old identity. | #45, #47, #48. PR #3150 as reviewed releases the name on revoke, retire, and soft deletion; that must change before the initial-create gate passes. |
 | SR-5 | Preserve caller-key Live 202 and proof semantics, with `request_id` equal to the Idempotency-Key. **A replay with the same organization, name, and public key returns the identity ID, domain, and status**, so a replica without local state can resume. The domain is a `domain` member of `LiveProvisioningResponse`, matching the `Agent` schema, present on every response once a domain is assigned. A replay at any stage, including `READY`, answers 202 with the current registry status, never the ordinary 201 create response. Reissue only expired proof on the same key. | PR #3304 returns only `request_id`, `agent_id`, and `status` on a challenge-free replay. Adding `domain` is a release gate; SDKs read it when present. #3304 also reports the stored preflight status (`provider_deferred`) instead of the registry status, and answers 201 when the reservation is not provider-deferred. |
-| SR-6 | Validate signatures before durably admitting submitted ISSUANCE bytes. An invalid signature does not consume the issuance key. Expose accepted-entry and preparation-reclaim facts. When an ISSUANCE is already accepted, reject a new preparation or different submitted bytes with a structured error; never accept a second ISSUANCE. The SDK relies on this rejection to find another replica's ISSUANCE. | #46. Different bytes under an accepted issuance key are rejected, not given its receipt. Open: whether `TLOG_INVALID_ENTRY` can be transient, and whether the same issuance key may prepare again after it; 11 never reclaims a preparation that entered submission. |
+| SR-6 | Validate signatures before durably admitting submitted ISSUANCE bytes. An invalid signature does not consume the issuance key. Expose accepted-entry and preparation-reclaim facts. When an ISSUANCE is already accepted, reject a new preparation or different submitted bytes with a structured error; never accept a second ISSUANCE. The SDK relies on this rejection to find another replica's ISSUANCE. | #46. Different bytes under an accepted issuance key are rejected, not given its receipt. Open: whether `TLOG_INVALID_ENTRY` can be transient, and whether the same issuance key may prepare again after it; the [DNSid submission contract](../sdk-design/11-c2sp-tlog-binding.md#submission-and-idempotency) never reclaims a preparation that entered submission. |
 | SR-7 | Report registry progress, customer-action outcomes, structured errors, and publication fields (including `ek_url`). Readiness requires issuance, log inclusion, and publication. | #47. Wrong key is 409 `KEY_MISMATCH`. E2 #2 also lists `NAME_IN_USE`; confirm whether it stays, and when. |
 | SR-8 | Replacement after revoke or retire gets a new domain and log stream; the old identity stays terminal. Delayed old creates do not trigger it. | Not agreed; see the [proposal](#proposal-name-reuse-and-failed-provisioning). Separate gate. |
 

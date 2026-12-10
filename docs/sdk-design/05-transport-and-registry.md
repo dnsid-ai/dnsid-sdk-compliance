@@ -116,7 +116,7 @@ result types. The adapter owns routes, wire names, and outcome mapping.
 Issuance, rotation, and publication waiting use only the common results, so they
 do not branch on the API. An operation the selected API lacks returns
 [`UnsupportedRegistry`](#unsupportedregistry) before network I/O or key
-generation; Foundry and other modules use this same error type.
+generation. External workflows use this same generic error type.
 
 | Operation | `v1` route | `v2` route |
 |---|---|---|
@@ -150,8 +150,8 @@ Every `RegistryClient`, including an injected or wrapped one, reports its
 as `registryUrl` and `registryApi`. A missing `registryApi` means `v1`. A legacy
 `v1` managed operation without `registryUrl` may inherit the supplied `v1`
 client's URL. Saved bindings must match the client before any request; `v2`
-records require both bindings explicitly. Foundry recovery still requires the
-outer `registryUrl` as specified in [13](13-known-foundry.md#portable-recovery-document).
+records require both bindings explicitly. External recovery formats may require
+stricter explicit bindings; the generic client does not own those formats.
 
 ### Unified Registration
 
@@ -422,13 +422,6 @@ history.
 
 ---
 
-### Known Foundry Create
-
-[13: Known Foundry Create](13-known-foundry.md) defines the Identity Digital product
-facade `Create(name)` and its handle, in a separate module. It is built on the low-level methods below and uses named caller-key
-Live registration, never sandbox creation. Ordinary registry defaults and replay
-behavior stay unchanged.
-
 ### RegistryClient
 
 Operator-side client for DNSid registry workflows for the local identity's own managed records. `RegistryClient` is not used by `VerifyDomain` when validating external identities; protocol verification always fetches the `su` endpoint asserted in the signed TXT record.
@@ -476,7 +469,6 @@ RegistryClient.RegisterAgent(input: AgentRegistrationInput,
   // Reject a nonempty idempotencyKey locally. No automatic creation retries.
   // Preserve creation facts before reading authenticated agent detail to obtain
   // publicationAuthority. See PublicationConfig and Registration Replay and Recovery.
-  // Foundry Create/Active in 13 uses RegisterLiveAgent instead of this ordinary flow.
 
 RegistryClient.ListAgents(options?: ListAgentsOptions) -> AgentListResponse
   // GET {baseUrl}/api/v1/agent on v1; GET {baseUrl}/v2/agent on v2.
@@ -689,9 +681,9 @@ Host/cardinality constraints remain profile-owned. Fresh verification uses signe
 current `ku`; historical verification uses accepted log evidence, not an old-URL
 fallback. Rotation follows the current [core contract](01-core-identity-manager.md#operational-key-rotation).
 
-Key-specific URL conventions, old-URL retention and hosted terminal serving are
-E7/E8 product work, not prerequisites added to initial Foundry create. This design
-does not mandate a new hosted path or overlapping live keys.
+Key-specific URL conventions, old-URL retention, and hosted terminal serving are
+deployment concerns. This design does not mandate a new hosted path or
+overlapping live keys.
 
 Registry implementations MAY expose additional setup and publication methods,
 including verification and registry-managed TXT publication.
@@ -736,7 +728,7 @@ checks or authorize replacement. Setup validates these fields:
 | Entity-key delegation | `ek.status` | Must be `verified` before discovery supplies ready setup bindings. |
 
 Absent or pending proofs are not verified. Onboarding does not return the entity
-key URL; Foundry create reads it from `PublicationConfig.ekUrl`. Preserve 503 when
+key URL; setup reads it from `PublicationConfig.ekUrl`. Preserve 503 when
 onboarding is unavailable and authorization errors when access is denied. This read
 alone does not show that the server supports named create.
 
@@ -752,7 +744,7 @@ apply to `v1`; `v2` differences are in [Management APIs](#management-apis).
 | `governanceDomain` | `governance_domain` | string | no | Expected accountable governance identifier (`gi`). With no `domain`, also selects an authorized root as described below. It is not an arbitrary signer override. |
 | `rootDomain` | `root_domain` | string | no | Active delegated zone owned by the caller's organization under which the registry assigns a name. Not a zone ID. May be combined with `governanceDomain`. |
 | `publicKeyJwk` | `public_key` | JWK | conditional | Public signing key required whenever the registry assigns the name or manages the identity. Optional for a self-managed exact domain whose JWKS is verified externally. Private JWK members are forbidden. |
-| `name` | `name` | string | no | Ordinary registry metadata; at most 255 characters after trimming, not published in DNS. Foundry's required exact name belongs to the separate named Live workflow; ordinary trimming/fingerprint rules stay unchanged. |
+| `name` | `name` | string | no | Ordinary registry metadata; at most 255 characters after trimming, not published in DNS. Product account-handle rules do not change ordinary trimming or replay fingerprints. |
 | `capabilitiesUrl` | `capabilities_url` | string | no | HTTPS capabilities-document URL to publish as `cu`. |
 
 New registration omits legacy selector defaults. Existing entry points may
@@ -785,20 +777,6 @@ or falling back to another root. Multiple eligible roots return 409
 returns 400 `BAD_REQUEST`, an unauthorized GI returns 403
 `GOVERNANCE_NOT_AUTHORIZED`, and unavailable infrastructure returns 503
 `SERVICE_UNAVAILABLE`.
-
-##### Named Foundry Registration
-
-[Foundry create/active](13-known-foundry.md) uses the named caller-key Live
-path below, not ordinary `RegisterAgent`. Names are exact and case-sensitive under
-[13's rules](13-known-foundry.md#name-normalization). Pending, ERROR,
-CANCELLED, and REJECTED identities keep name ownership. These rules do not apply
-to ordinary registration or status-wait APIs.
-
-A wrong supplied key returns HTTP 409 `KEY_MISMATCH` (in-flight server contract).
-Keep all other HTTP statuses and codes as returned, including Live
-`IDEMPOTENCY_CONFLICT` and ordinary `IDEMPOTENCY_MISMATCH`. SDK-local error
-categories do not imply new server codes. Server behavior that the SDK assumes is
-listed in the [server requirements](../known-foundry-server-requirements.md).
 
 ##### Registration Replay and Recovery
 
@@ -846,7 +824,7 @@ type prevents generic registration fields from creating ambiguous modes.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `name` | string | conditional | Optional for low-level Live calls; required by Foundry Create, with exact case-sensitive comparison under 13. |
+| `name` | string | no | Optional for low-level Live calls; external setup workflows own any additional account-handle requirements. |
 | `publicKeyJwk` | Ed25519 JWK | yes | One `OKP`/`Ed25519` public signing key using `alg="EdDSA"`. Private JWK members are forbidden. |
 | `environment` | `"production"` | no | Omit or set to `production`. |
 | `capabilitiesUrl` | string | no | HTTPS capabilities-document URL to publish as `cu`. |
@@ -860,9 +838,8 @@ HTTP route. It requires a public key, an omitted domain and zone, and either an
 omitted environment or `environment="production"`. It also requires an
 `Idempotency-Key` and returns HTTP 202 `LiveProvisioningResponse`, not the HTTP
 201 `AgentRegistration` shape. The returned `requestId` is retained for every
-retry and proof operation. [Known Foundry create](13-known-foundry.md) also
-requires it to equal the caller's Idempotency-Key (server gate SR-5); ordinary
-Live calls do not check this. The server's internal canonical operation ID may
+retry and proof operation. Low-level Live calls do not require it to equal the
+caller's Idempotency-Key. The server's internal canonical operation ID may
 differ; the SDK does not substitute or derive it. The base64url-decoded `challengeMessage` is the exact byte sequence signed by the registered private key. Parsing it for routing or
 validation MUST NOT change the bytes that are signed.
 
@@ -932,9 +909,9 @@ and `challengeTranscript` is then absent. On such a replay, `domain` is the wire
 `domain` field. A missing, null, or empty `domain` member is absent, not an error;
 a present value that is not a valid agent domain rejects the response, as an invalid
 transcript `fqdn` does.
-The current server omits it; adding it is pending server gate SR-5 in the
-[server requirements](../known-foundry-server-requirements.md). If both a
-transcript and a wire `domain` are present, they MUST match after normalization.
+If both a transcript and a wire `domain` are present, they MUST match after
+normalization. A missing replay domain does not establish that a higher-level
+setup workflow can complete; that workflow owns its readiness requirements.
 
 The transcript's current wire names are `org_id`, `agent_id`, `key_id`, and
 `expires_at`. Other current Live wire names are `request_id`, `agent_id`,
@@ -977,8 +954,6 @@ also requires the actual time of the most recent protocol transition and, for
 `lastTransitionAt`, and publication readiness does not by itself prove protocol
 `ACTIVE` state. Polling helpers MUST still treat REVOKED and RETIRED as terminal;
 existing registry-status wait helpers otherwise retain their current semantics.
-Foundry `Active` separately applies [13's workflow outcomes](13-known-foundry.md#registry-states)
-and public evidence checks, including retained name ownership after CANCELLED/REJECTED.
 
 #### PublicationConfig
 
@@ -1026,7 +1001,6 @@ governance persistence also require server integration tests, not SDK coordinati
 | `v2` ordinary creation and pre-issuance replay | Reject omitted domain locally; serialize it as `fqdn`; accept 201 or 200 with the same complete request and no key or automatic retry. |
 | `v2` replay after cancellation or name reuse | Preserve known stream IDs; reject a different ID as recovery of the saved registration. |
 | `v2` listing | Map pagination and item fields as documented; preserve a cursor even when the page is shorter than the requested limit; leave environment and update time unset; identify rows by stream ID and treat pages as fresh queries. |
-| Foundry named Live create and durable operation recovery | [Server acceptance checks](../known-foundry-server-requirements.md#acceptance-checks) establish tenant isolation, atomic convergence and replay-expiry safety. Replacement is separately gated. |
 | Timeout or post-creation failure | Retain known facts for recovery; never imply that failure proves no identity exists. |
 
 #### PublishedRecord
@@ -1055,8 +1029,8 @@ and a `retrySameEntry` flag. On `v1`, `TLOG_SUBMISSION_BUSY` and
 with the same idempotency key. On `v2`, `submission_busy` is `indeterminate` and
 follows [`v2` Submission Outcomes](#v2-submission-outcomes). `IDEMPOTENCY_MISMATCH`,
 `TLOG_PREPARATION_MISMATCH`, and `TLOG_INVALID_ENTRY` are terminal for those
-prepared bytes. Foundry create MUST perform [issuance recovery](13-known-foundry.md#issuance-recovery)
-before making the operation failure final. Unknown transport failures remain
+prepared bytes. Higher-level workflows own any competing-event reconciliation
+before making their operation failure final. Unknown transport failures remain
 indeterminate and MUST NOT cause a replacement event to be created.
 
 ##### `v2` Submission Outcomes
@@ -1137,5 +1111,6 @@ Typed, non-transient error: the selected registry or management API does not
 provide the requested operation or contract. It carries the selected `api` and
 the operation name. The registry client raises it before network I/O when the
 selected API lacks the operation (see [Management APIs](#management-apis)).
-Known Foundry raises it when the registry does not serve its onboarding
-contract. A retry with the same configuration cannot succeed.
+External callers may also use it for an unsupported contract. It must not inherit
+from a product workflow error; product recovery facts remain outside its generic
+base type. A retry with the same configuration cannot succeed.

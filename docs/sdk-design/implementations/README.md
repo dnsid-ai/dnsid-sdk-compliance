@@ -2,15 +2,18 @@
 
 This directory tracks the [SDK Design](../README.md) across Go, TypeScript, and
 Python. Each tracker's `Analysis Details` table is the authoritative baseline.
-Historical findings and review changes remain in Git.
+Historical findings and review changes remain in Git. This documentation-only
+scope update removes external product coverage; it does not rerun or advance the
+recorded SDK review. Public composition APIs and product isolation need a new
+implementation review before they can be marked implemented.
 
 ## Latest Review — 2026-11-24
 
 | SDK | Coverage File | Reviewed Branch | Reviewed Commit | Package Version | Open Findings |
 | --- | --- | --- | --- | --- | --- |
-| Go | [go.md](./go.md) | `main` | `4c08b87` | `v0.48.0` | Active-only key inventory, response no-content verification, registry transport, profile ownership, publication snapshots, cross-provider/algorithm rotation, shared-kid preparation, construction ordering, unavailable TTL, KMS recovery coverage, Foundry acceptance, conformance metadata |
-| TypeScript | [typescript.md](./typescript.md) | `main` | `2606e02` | `0.37.0` | Active-only key inventory, registry defaults, obsolete loader fields, profile ownership, cross-provider/empty-target rotation, Google saved-state recovery, Foundry successor reconciliation/acceptance, conformance metadata; prior dependency audit findings not rechecked |
-| Python | [python.md](./python.md) | `main` | `2248785` | `0.36.0` | Active-only key inventory, response header bounds/no-content signing, profile ownership, JWT bearer naming, OIDC decoded allocation, Google saved-state recovery, Foundry successor reconciliation/acceptance, conformance metadata |
+| Go | [go.md](./go.md) | `main` | `4c08b87` | `v0.48.0` | Active-only key inventory, response no-content verification, registry transport, profile ownership, publication snapshots, cross-provider/algorithm rotation, shared-kid preparation, construction ordering, unavailable TTL, KMS recovery coverage, conformance metadata |
+| TypeScript | [typescript.md](./typescript.md) | `main` | `2606e02` | `0.37.0` | Active-only key inventory, registry defaults, obsolete loader fields, profile ownership, cross-provider/empty-target rotation, Google saved-state recovery, conformance metadata; prior dependency audit findings not rechecked |
+| Python | [python.md](./python.md) | `main` | `2248785` | `0.36.0` | Active-only key inventory, response header bounds/no-content signing, profile ownership, JWT bearer naming, OIDC decoded allocation, Google saved-state recovery, conformance metadata |
 
 Design baseline: `a9940979e6df63315b6eb49b2b487b485d0133cd` (`main`, before
 this tracker update). All three SDKs are main checkouts after their release tags.
@@ -48,11 +51,6 @@ Existing dependency environments were used. No fresh installation, dependency
 audit, packed-artifact validation, SDK code change or dependency fix was made.
 The previous TypeScript audit reported three moderate development-dependency
 findings; current vulnerability status is not established.
-
-Foundry availability is separate from source coverage: Go requires the
-`dnsid_foundry` build tag, TypeScript's package is private, and Python excludes
-the module from wheel/sdist. Native fake-registry tests do not establish a
-supported released server or hosted acceptance.
 
 ## Shared Compliance Harness
 
@@ -127,7 +125,8 @@ refresh, validation, and full-review triggers.
 
 ## Coverage Scope
 
-The per-SDK files cover the full SDK design set:
+The per-SDK files cover the DNSid SDK design set. Product workflow, configuration,
+admission, and hosted acceptance requirements are outside this coverage:
 
 | Design Area | Source |
 | --- | --- |
@@ -143,4 +142,3 @@ The per-SDK files cover the full SDK design set:
 | Web Bot Auth | [10-web-bot-auth.md](../10-web-bot-auth.md) |
 | C2SP Transparency Log Binding | [11-c2sp-tlog-binding.md](../11-c2sp-tlog-binding.md) |
 | Configuration Loading | [12-configuration-loading.md](../12-configuration-loading.md) |
-| Known Foundry Create (product profile) | [13-known-foundry.md](../13-known-foundry.md) |

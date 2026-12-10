@@ -322,7 +322,7 @@ records lose their registry binding before they resume, as records written
 before the registry API selector do; and with an explicit `v1`. The shims are
 `shims/go/registryinterop`, `shims/ts/registry-interop.mjs` and
 `harness/registry_py.py`. The scenario does not cover v1 client-controlled
-publication, Live/Foundry, OIDC, or production authentication.
+publication, Live provisioning, OIDC, or production authentication.
 
 The reusable PR workflow runs this for the PR head in a separate
 `registry-interop` job that must pass. Callers must grant `packages: read`.
