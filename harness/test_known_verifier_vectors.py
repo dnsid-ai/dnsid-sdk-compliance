@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import unittest
 
@@ -11,16 +12,49 @@ FIXTURE_PATH = REPO_ROOT / "docs" / "sdk-design" / "conformance" / "known-verifi
 EXPECTED_URL = "https://knownsystems.ai/register"
 VALID_MODES = {"STRICT", "OPTIONAL"}
 VALID_REASONS = {"RECORD_NOT_FOUND", "MISSING_HTTP_SIGNATURE"}
+MAX_HEADER_INSPECT_BYTES = 16 * 1024
+
+VENDORED_SDK_LOCATIONS = (
+    ("go", "DNSID_GO_DIR", pathlib.Path("testdata") / "knownverify" / "known-verifier.json"),
+    ("ts", "DNSID_TS_DIR", pathlib.Path("test") / "vectors" / "known-verifier.json"),
+    ("py", "DNSID_PY_DIR", pathlib.Path("tests") / "vectors" / "known-verifier.json"),
+)
 
 
 def _is_ows_blank(value: str) -> bool:
     return value.strip(" \t") == ""
 
 
+def _materialize_http_headers(case: dict) -> list[tuple[str, str]]:
+    entries: list[tuple[str, str]] = []
+    for k, v in case.get("headers", {}).items():
+        entries.append((k, v))
+    for k, v in case.get("headerEntries", []):
+        entries.append((k, v))
+    for k, spec in case.get("headerRepeat", {}).items():
+        entries.append((k, spec["char"] * spec["count"]))
+    return entries
+
+
+def _has_non_blank_header(entries: list[tuple[str, str]], target: str) -> bool:
+    target_lower = target.lower()
+    total = 0
+    for k, v in entries:
+        if k.lower() != target_lower:
+            continue
+        total += len(v)
+        if total > MAX_HEADER_INSPECT_BYTES:
+            return True
+        if not _is_ows_blank(v):
+            return True
+    return False
+
+
 class TestKnownVerifierVectors(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.data = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
+        cls.raw_bytes = FIXTURE_PATH.read_bytes()
+        cls.data = json.loads(cls.raw_bytes.decode("utf-8"))
 
     def test_top_level_metadata_and_url(self) -> None:
         self.assertEqual(self.data["schemaVersion"], 1)
@@ -55,6 +89,10 @@ class TestKnownVerifierVectors(unittest.TestCase):
                     else:
                         self.assertIs(exp["allowed"], True)
                         self.assertEqual(case["mode"], "OPTIONAL")
+                elif exp["kind"] == "passthrough_hook_error":
+                    self.assertNotIn("registrationUrl", exp)
+                    self.assertTrue(case.get("onUnregisteredError"))
+                    self.assertEqual(exp["observerCalls"], 1)
                 else:
                     self.assertNotIn("registrationUrl", exp)
                     self.assertEqual(exp.get("observerCalls", 0), 0)
@@ -105,6 +143,9 @@ class TestKnownVerifierVectors(unittest.TestCase):
             "KeyAgeExceeded",
             "LogError",
             "CounterpartyNotAccepted",
+            "TLSError",
+            "FetchPolicyDenied",
+            "HTTPError",
         }
         self.assertTrue(
             required.issubset(optional_passthrough_codes),
@@ -124,17 +165,66 @@ class TestKnownVerifierVectors(unittest.TestCase):
         }
         self.assertIn("TERMINAL_STATE", log_categories)
 
+        # Ensure deadline, cancellation, and hook failure propagation are covered.
+        domain_kinds = {case["expect"]["kind"] for case in self.data["domainCases"]}
+        self.assertTrue(
+            {"passthrough_deadline_error", "passthrough_canceled_error", "passthrough_hook_error"}.issubset(
+                domain_kinds
+            )
+        )
+        hook_modes = {
+            case["mode"]
+            for case in self.data["domainCases"]
+            if case["expect"]["kind"] == "passthrough_hook_error"
+        }
+        self.assertEqual(hook_modes, VALID_MODES)
+
     def test_partial_and_non_ows_http_headers_never_unregistered(self) -> None:
         partial_cases = []
         for case in self.data["httpCases"]:
-            headers = {k.lower(): v for k, v in case["headers"].items()}
-            has_sig = "signature" in headers and not _is_ows_blank(headers["signature"])
-            has_sig_in = "signature-input" in headers and not _is_ows_blank(headers["signature-input"])
+            entries = _materialize_http_headers(case)
+            has_sig = _has_non_blank_header(entries, "signature")
+            has_sig_in = _has_non_blank_header(entries, "signature-input")
             if has_sig != has_sig_in:
                 partial_cases.append(case)
-        self.assertGreaterEqual(len(partial_cases), 4)
+        self.assertGreaterEqual(len(partial_cases), 6)
         for case in partial_cases:
             self.assertEqual(case["expect"]["kind"], "passthrough_error")
+
+    def test_interoperability_edge_cases_present(self) -> None:
+        http_ids = {case["id"] for case in self.data["httpCases"]}
+        required_http_ids = {
+            "http-multi-signature-record-not-found-optional",
+            "http-multi-signature-record-not-found-strict",
+            "http-repeated-blank-case-variant-headers-optional",
+            "http-repeated-mixed-blank-and-value-partial-optional",
+            "http-ows-at-16kib-limit-optional",
+            "http-ows-over-16kib-limit-optional",
+            "http-canceled-unsigned-optional",
+            "http-hook-error-optional",
+        }
+        self.assertTrue(
+            required_http_ids.issubset(http_ids),
+            f"missing interoperability HTTP vectors: {required_http_ids - http_ids}",
+        )
+
+    def test_vendored_sdk_copies_match_canonical_when_present(self) -> None:
+        """Whenever an SDK checkout contains a vendored copy, it MUST match canonical byte-for-byte."""
+        for sdk_name, env_var, rel_path in VENDORED_SDK_LOCATIONS:
+            candidates: list[pathlib.Path] = []
+            env_dir = os.environ.get(env_var)
+            if env_dir:
+                candidates.append(pathlib.Path(env_dir) / rel_path)
+            else:
+                default_checkout = REPO_ROOT / "sdks" / f"dnsid-{sdk_name}" / rel_path
+                candidates.append(default_checkout)
+            for vendored in candidates:
+                if vendored.is_file():
+                    self.assertEqual(
+                        vendored.read_bytes(),
+                        self.raw_bytes,
+                        f"vendored {sdk_name} fixture {vendored} drifted from canonical {FIXTURE_PATH}",
+                    )
 
 
 if __name__ == "__main__":

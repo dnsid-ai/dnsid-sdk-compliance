@@ -21,8 +21,8 @@ open-source DNSid verification that gives relying parties:
 2. A compiled-in, immutable **permanent registration URL**
    (`https://knownsystems.ai/register`) surfaced only on `UNREGISTERED` outcomes.
 3. Configurable **gate modes** (`strict` by default, or `optional` to log and
-   allow **only** `UNREGISTERED` callers while failing closed on all security,
-   protocol, and availability errors).
+   allow **only** `UNREGISTERED` callers while failing closed on established
+   verification, protocol, and availability errors).
 4. Optional structured observation via a callback hook (`onUnregistered`) for
    logging and metrics.
 
@@ -334,27 +334,95 @@ Whenever `UNREGISTERED` is emitted:
 - **No open-redirect or untrusted URL injection:** `REGISTRATION_URL` is a
   compiled-in constant, never read from `_dnsid` TXT records, JWKS/status
   payloads, HTTP headers, or runtime configuration.
-- **No fail-open downgrade in `OPTIONAL` mode:** Forged signatures, tampered or
-  partial headers, multi-signature error masking, expired tokens, revoked/retired
-  identities, DNSSEC failures, transient DNS/network errors, and canceled
-  contexts MUST fail closed in `OPTIONAL` mode.
-- **No negative caching:** Prevents denial-of-service against newly registered
-  agents.
-- **No log injection via unvalidated `subject`:** `subject` is populated ONLY
-  from a valid normalized agent FQDN (or omitted).
+- **`OPTIONAL` mode permits anonymous access:** `OPTIONAL` mode is a
+  rollout/onboarding admission policy, not authentication or revocation
+  enforcement. A revoked or unauthenticated caller can omit `Signature` and
+  `Signature-Input` headers (triggering `MISSING_HTTP_SIGNATURE`) or present a
+  fabricated signature claiming a domain with no `_dnsid` TXT record (triggering
+  `RECORD_NOT_FOUND` before cryptographic verification) and receive
+  `UNREGISTERED` (`allowed: true`).
+- **Fail-closed on established verification errors:** In `OPTIONAL` mode,
+  fail-closed behavior applies to errors actually established during
+  verification — partial or malformed headers, multi-signature ambiguity,
+  invalid signatures on existing records, revoked/retired or non-active
+  statuses when resolved, DNSSEC failures, transient DNS/network/fetch errors,
+  transparency-log integrity failures, and context cancellation or deadlines.
+- **`UNREGISTERED` scope and unauthenticated `subject`:** `UNREGISTERED`
+  indicates only missing HTTP signature evidence or no published `_dnsid` TXT
+  record at lookup time; it does not prove absence of a Known account. On an
+  `UNREGISTERED` outcome, `UnregisteredError`, or `UnregisteredEvent`, `subject`
+  is an unauthenticated claim (normalized to a valid 246-octet agent FQDN
+  solely to prevent log injection, or omitted if invalid) and MUST NOT be
+  treated as a verified identity.
+- **Callers MUST inspect `outcome.status`:** Every non-error
+  `VerificationOutcome` returned carries `allowed: true`, including
+  unauthenticated `OPTIONAL`-mode outcomes. Relying parties MUST branch on
+  `outcome.status` (`VERIFIED` vs. `UNREGISTERED`) rather than assuming
+  `allowed: true` implies an authenticated caller.
+- **Published evidence vs. caller possession:** `VerifyDomain` verifies
+  published DNSid identity evidence for a domain; it does not prove that an
+  inbound HTTP caller controls the corresponding private key. Use
+  `VerifyHTTPRequest` to authenticate inbound HTTP callers.
+- **`onUnregistered` runs on the request critical path:** Because
+  `onUnregistered` executes before completion and propagates errors, its
+  latency and availability directly affect request handling.
+- **No extension-level negative caching, DNS TTLs, and rate limiting:**
+  Omitting extension-level negative caching allows newly registered agents to
+  verify promptly once published, though upstream DNS negative TTLs still
+  govern discovery delay. Relying parties enabling `OPTIONAL` mode, anonymous
+  event logging, or caller-controlled domain lookups SHOULD apply service-level
+  rate limits to prevent log amplification and DNS lookup floods.
 - **No unbounded header scanning:** Pre-inspection bounds header length to
-  16 KiB and uses linear-time OWS scanning (`O(n)`).
+  16 KiB (`16384` bytes) and uses linear-time OWS scanning (`O(n)`).
 
 ## Conformance Verification
 
 Conformance vectors live in
-[`conformance/known-verifier.json`](conformance/known-verifier.json). Every
-binding implementing this extension MUST execute all four vector groups
-(`domainCases`, `httpCases`, `sequenceCases`, `constructorCases`) in default CI
-(without skipping) and assert every expected field (`status`, `allowed`,
-`registrationUrl`, `reason`, `subject`, `code`, `agentState`, `errorCategory`,
-`transient`, `observerCalls`, and absence of `UNREGISTERED` fields on `VERIFIED`
-outcomes).
+[`conformance/known-verifier.json`](conformance/known-verifier.json) across
+four groups (`domainCases`, `httpCases`, `sequenceCases`, and
+`constructorCases`). Every binding implementing this extension MUST execute all
+four vector groups in default CI (without skipping) and assert every expected
+field (`status`, `allowed`, `registrationUrl`, `reason`, `subject`, `code`,
+`agentState`, `errorCategory`, `transient`, `observerCalls`, and absence of
+`UNREGISTERED` fields on `VERIFIED` outcomes).
+
+### Harness Execution & Vendored Sync
+
+`harness/test_known_verifier_vectors.py` validates the canonical fixture
+schema/invariants and enforces byte-for-byte equality against vendored SDK
+copies whenever SDK checkouts are supplied (`DNSID_GO_DIR`, `DNSID_TS_DIR`,
+`DNSID_PY_DIR`). The vectors are executed natively by each binding's test suite
+(see [`implementations/`](implementations/README.md)) rather than via
+`harness/run.py` SDK adapter ops; compliance CI results in `report.md` do not
+execute this product-profile suite directly.
+
+### Required Native-Test Checklist
+
+Because static JSON vectors cannot exercise language-runtime concurrency,
+budget enforcement, or live core-SDK wiring, every binding MUST ALSO cover
+the following in its native test suite:
+
+1. **Async hook & event-mutation safety:** `onUnregistered` async hooks are
+   awaited before returning/throwing (or async callables are rejected with
+   `ArgumentError` at construction), and mutating `UnregisteredEvent` inside
+   the hook does not affect the returned outcome or error.
+2. **Per-invocation `peerCert` / `fl=mtls` forwarding:** `VerifyDomain` and
+   `VerifyHTTPRequest` preserve `fl=mtls` enforcement across fallback resolvers
+   and cache hits.
+3. **Defensive fail-closed on buggy custom adapters:** A custom resolver or
+   `httpVerifier` returning null without an error fails closed, and a custom
+   `httpVerifier` returning success on partial headers fails closed.
+4. **Budget overrun suppression:** When a verification budget or deadline
+   expires (including a sync-only adapter invoked from an async wrapper),
+   `onUnregistered` MUST NOT fire after expiry.
+5. **Concurrent safety:** Parallel verification calls across mixed `VERIFIED`,
+   `UNREGISTERED`, and error paths pass under race detection / multi-threaded
+   or concurrent async execution.
+6. **End-to-end integration & core isolation:** Real core `IdentityManager` +
+   RFC 9421 HTTP signature verifier end-to-end tests pass, and core open-source
+   packages are verified not to export `REGISTRATION_URL` or `UNREGISTERED`.
+7. **Linear-time header scanning:** Large OWS headers (e.g., 50 KiB spaces)
+   complete in linear time without regex backtracking.
 
 ### Release Gate Prerequisite
 
