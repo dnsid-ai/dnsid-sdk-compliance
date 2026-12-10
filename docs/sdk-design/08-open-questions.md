@@ -23,15 +23,16 @@ Design: [13](13-known-foundry.md). Server assumptions and gates:
 Design: [14](14-known-verifier.md). Conformance vectors:
 [`conformance/known-verifier.json`](conformance/known-verifier.json).
 
-Package placement (verify-only leaf module in each SDK repo) and the permanent
-registration URL (`https://knownsystems.ai/register`) are settled. Remaining
-decisions:
+Package placement (verify-only leaf module in each SDK repo), verification
+surface (both `VerifyDomain` and `VerifyHTTPRequest`), gate modes (`strict` /
+`optional`), and the permanent registration URL
+(`https://knownsystems.ai/register`) are settled. Remaining operational and
+integration gates:
 
 | Decision | Owner |
 |---|---|
-| Confirm whether initial release ships both `VerifyDomain` and `VerifyHTTPRequest` wrapping, or scopes to `VerifyDomain` only | Platform |
-| Confirm operational ownership of the HTTP 302 redirect and onboarding destination behind `https://knownsystems.ai/register` | Platform / Edge |
-| Confirm hosted verifier `POST /api/v1/verify` response field shape for `UNREGISTERED` and `registration_url` | Platform |
+| Operational ownership and live verification of the HTTP 302 redirect and onboarding destination behind `https://knownsystems.ai/register` | Platform / Edge |
+| Hosted verifier `POST /api/v1/verify` response field shape for `UNREGISTERED` and `registration_url` | Platform |
 
 ## Open Questions
 
