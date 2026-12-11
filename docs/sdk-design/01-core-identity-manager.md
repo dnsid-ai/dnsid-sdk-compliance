@@ -212,8 +212,19 @@ evidence rather than recomputing it on every cache hit. The check does not
 perform network work or mutate verified evidence. It is not proof that a request
 signature has passed: profiles still perform signature and replay checks.
 
+Advertised-log discovery MUST defer new-origin checkpoint admission until all
+mandatory checks and configured acceptance succeed, as defined by
+[Discovery Admission](11-c2sp-tlog-binding.md#discovery-admission). Denied
+counterparties cannot consume new retained-origin slots, including through
+migration predecessors. Provisional evidence with uncommitted candidates is
+not eligible for positive caching or reuse by another invocation.
+
 Without `trustedEntities`, protocol verification proceeds without making a
-counterparty acceptance decision. `VerifiedDomain` remains identity evidence,
+counterparty acceptance decision. This does not authorize retention of unseen
+discovery origins: the manager fails that admission as `CHECKPOINT_STORE_ERROR`.
+Applications may explicitly approve selected logs through direct-reader
+verification first; ordinary verification can reuse their retained state.
+`VerifiedDomain` remains identity evidence,
 not a durable `trusted=true` assertion; policy decisions MUST NOT be cached in
 it. Its lifetime does not promise continued acceptance. Applications requiring a
 new decision invoke verification again. This also applies when a workflow calls
@@ -241,7 +252,7 @@ SDK validation MUST cover:
 | Child/suffix/lookalike `gi`, or missing/invalid binding despite an allowed name | Reject. |
 | Correct `gi` but different current entity key; pin matches only `ku` or historical key | Reject. |
 | Current entity key matches one configured pin | Accept only if all remaining checks succeed. |
-| Fresh protocol verification succeeds with positive TTL, then acceptance denies | Invocation fails; eligible identity evidence remains cached. Next invocation reuses it subject to expiry/status rules and reevaluates acceptance. |
+| Fresh protocol verification succeeds with positive TTL, then acceptance denies | Invocation fails; eligible identity evidence remains cached. Evidence depending on pending discovery admission is ineligible and is discarded without new-origin writes. |
 | Cached identity status refresh succeeds, then acceptance denies | Invocation fails; refreshed status and its acquisition time remain cached without extending identity expiry. Acceptance is reevaluated next time; zero status interval still requires another refresh. |
 | Denied identity is cached and no status refresh is due | Invocation still rejects; the cache hit does not bypass acceptance. |
 | Concurrent invocations share protocol verification work for a denied identity | Every invocation rejects; coalescing does not bypass acceptance. |
@@ -685,6 +696,8 @@ FUNCTION VerifyDomain(domain: string, peerCert?: TLSCertificate) -> VerifiedDoma
       operationalKey = record.Profile().ValidateVerifiedKeys(signingKey, jwks)
 
       // Step 4: Construct a bound LogReader for this counterparty's log method.
+      // Discovery readers stage new origins in this invocation's admission scope;
+      // internal reader construction does not approve them for retention.
       IF logRegistry != nil THEN
         logReader = logRegistry.NewReader(record.lr)
       ELSE
@@ -759,11 +772,19 @@ FUNCTION VerifyDomain(domain: string, peerCert?: TLSCertificate) -> VerifiedDoma
     logReader:          logReader,
   }
 
-  IF cache != nil AND dnsTTL > ZeroDuration THEN
-    cache.Put(domain, result)  // Put rejects expired results; identity evidence only, no cached acceptance decision.
+  pendingDiscovery = HasPendingDiscoveryAdmission()
+  IF NOT pendingDiscovery AND cache != nil AND dnsTTL > ZeroDuration THEN
+    cache.Put(domain, result)  // Only evidence independent of uncommitted candidates is eligible.
   END
   EnforceCounterpartyAcceptance(result)
   RequireFreshIdentityEvidence(result, freshDNSLookup=true)
+  IF pendingDiscovery THEN
+    CommitDiscoveryAdmission(result)  // Requires configured acceptance; exact-state checks and bounded writes.
+    RequireFreshIdentityEvidence(result, freshDNSLookup=true)
+    IF cache != nil AND dnsTTL > ZeroDuration THEN
+      cache.Put(domain, result)
+    END
+  END
   RETURN result
 END
 
@@ -802,6 +823,14 @@ coalesced evidence work, rather than duplicate it in lookup/cache helpers.
 The pseudocode shows the required ordering for each return path, not a required
 internal code layout. Both acceptance and the final freshness check MUST run
 before every successful return; neither may be skipped when the other fails.
+`HasPendingDiscoveryAdmission` and `CommitDiscoveryAdmission` are also internal
+coordination, not required public APIs. The manager discards uncommitted
+candidates on any failure. Commit requires configured acceptance of the current
+verified entity, including pins, and covers every new origin in the verified
+migration chain. A final store conflict, cancellation, or publication failure
+MUST prevent return or caching of a successful result. Stored checkpoints that
+were committed before an indeterminate storage failure remain subject to the
+[checkpoint-store contract](11-c2sp-tlog-binding.md#trusted-checkpoint-store-contract).
 The pseudocode places acceptance first because a policy denial is deterministic
 and more actionable for the caller than a freshness failure that a retry would
 resolve only to be denied again. Either order prevents expired evidence from
@@ -1232,11 +1261,14 @@ Implementation requirements:
   and evaluating current counterparty acceptance. Coalesced work shares protocol
   evidence only; each caller independently runs acceptance before returning.
 - Invalid protocol evidence and failure results MUST NOT be inserted into this
-  positive cache. Eligible verified identity evidence, including a successful
-  status refresh, MUST be cached before counterparty acceptance is evaluated.
-  Acceptance denial does not invalidate that evidence; neither the decision nor
-  the error is cached. Every invocation still evaluates
-  acceptance independently before returning successfully.
+  positive cache. Evidence depending on uncommitted discovery admission is not
+  eligible: keep it invocation-local until mandatory checks, configured
+  acceptance, and checkpoint publication succeed. Other eligible verified
+  identity evidence, including a successful status refresh, MUST be cached
+  before counterparty acceptance is evaluated. Acceptance denial does not
+  invalidate that eligible evidence; neither the decision nor the error is
+  cached. Every invocation still evaluates acceptance independently before
+  returning successfully.
 - If a required status refresh fails, the error is returned and the stale cached
   result MUST NOT be returned as successful verification.
 

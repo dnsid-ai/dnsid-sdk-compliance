@@ -811,7 +811,9 @@ parseable signed chain errors as encoding noise before authenticating them.
 
 Before returning a verified event, the reader:
 
-1. obtains a C2SP policy from a source accepted independently of the log;
+1. obtains a C2SP policy from a source accepted independently of the log, or
+   from the exact HTTPS profile endpoint under explicit
+   [advertised-log trust](#advertised-log-trust);
 2. parses the signed checkpoint and requires its origin to match the bound
    reference;
 3. verifies the accepted log signature and witness quorum;
@@ -822,7 +824,10 @@ Before returning a verified event, the reader:
 6. verifies canonical DNSid entry encoding and lifecycle signatures; and
 7. enforces timestamp, context, stream-chain, and lifecycle rules.
 
-For `public` scope, policy requires independent witnesses. A policy fetched from
+For independently configured `public` trust, policy requires independent
+witnesses. Advertised-log trust instead accepts endpoint-selected witnesses and
+cannot establish their operational independence; its public signature and
+quorum checks still apply. A policy fetched from
 `<log-prefix>/dnsid-policy` is advisory unless its digest, signing key,
 distribution channel, registry entry, or another trust anchor is accepted by
 local policy. The file uses the official line-oriented C2SP `tlog-policy`
@@ -890,8 +895,11 @@ candidate-authenticated hash tiles, under
 [the selection rules below](#checkpoint-consistency-evidence-selection).
 It then atomically advances
 the store with `CompareAndSwap`; on a lost race it reloads and repeats the
-consistency check against the newer trusted checkpoint. A reader MUST NOT split
-verification and advancement into separate non-atomic writes.
+consistency check against the newer trusted checkpoint. For a new discovery
+origin, the reader first stages the candidate under
+[discovery admission](#discovery-admission); final publication uses the same
+exact-state comparison and retry rules. A reader MUST NOT split verification
+and advancement into separate non-atomic writes.
 
 An in-memory store protects only the lifetime of that store instance. Creating
 a new empty store loses remembered trust even without a process restart.
@@ -1009,14 +1017,16 @@ include it in atomic comparisons. Once installed, it MUST NOT change or remove
 it during checkpoint advancement or re-baselining. This also prevents conflicting
 selectors in concurrent registries sharing a store.
 
-Discovery admission and the first checkpoint write MUST be atomic. The default
-store permits 4,096 discovery origins per trust namespace; custom stores MUST
-provide a documented finite admission limit. Existing origins continue to work
-at capacity; new origins fail with `CHECKPOINT_STORE_ERROR` without evicting
-records. A profile fetch or failed verification that installs no checkpoint
-MUST NOT consume a retained-origin slot. Temporary reservations, if used, MUST
-be bounded and released on failure. The default store needs no separate
-selector cache.
+After local authorization under [discovery admission](#discovery-admission),
+slot allocation, scope ownership, and the first checkpoint write MUST be atomic.
+The default store permits 4,096 discovery origins per trust namespace; custom
+stores MUST provide a documented finite admission limit. Existing origins
+continue to work at capacity; new origins fail with `CHECKPOINT_STORE_ERROR`
+without evicting records. A profile fetch, protocol failure before publication,
+or counterparty acceptance denial MUST NOT allocate a new retained-origin slot.
+Temporary reservations and staged candidates MUST be invocation-owned, bounded
+by the existing history and migration limits, and released on failure. The
+default store needs no separate selector cache.
 
 Cancellation and lock waiting share the invocation's remaining verification
 budget. An abort observed before the irreversible publication operation MUST
@@ -1283,13 +1293,18 @@ Discovery is read-only and has this sequence:
 1. In the ordinary `IdentityManager` flow, authenticate `sg` before any
    discovery request. Parse the complete canonical `lr`; unsupported methods,
    malformed references, and non-HTTPS log prefixes fail without discovery I/O.
-   Direct reader callers explicitly select the reference themselves.
+   Direct reader callers explicitly approve the selected reference under
+   [discovery admission](#discovery-admission); a reader created internally by
+   `IdentityManager` is not such an approval.
 2. Fetch exactly `{log-prefix}/dnsid-trust-profile`, appending the literal path
    to the canonical prefix without dropping any existing path or port. Require
    `200 OK` and use the same bounded safe resource fetcher as all log reads.
    `maxPolicyBytes` also bounds the complete UTF-8 JSON profile response and
-   defaults to 1 MiB. Redirects, unsafe addresses, and oversized responses fail
-   closed. Never fall back to `dnsid-policy`, `dnsid-bundle-signer`, another
+   defaults to 1 MiB. Redirects, disallowed addresses, and oversized responses
+   fail closed. A configured `privateAddressHosts` allowance also applies to
+   counterparty-selected discovery hosts, paths, and ports; it is not limited to
+   the operator's intended log. TLS and the remaining safe-fetch checks still
+   apply. Never fall back to `dnsid-policy`, `dnsid-bundle-signer`, another
    origin, or managed roots.
 3. Validate the complete version 1 [trust profile](#trust-profiles), including
    duplicate/unknown members, key-role separation, exact scope and canonical
@@ -1336,12 +1351,60 @@ pinned or managed registries for the same origin. Selector ownership is part of
 map installed on profile retrieval. A conflicting selector fails closed before
 checkpoint state is used, including after reopening storage.
 
-Successful verification of many distinct origins can still exhaust finite
-storage. Applications SHOULD constrain or rate-limit verification targets.
-Capacity recovery requires increasing the store's documented bound or an
-explicit storage migration that preserves all checkpoints and scope markers;
-restarting or deleting retained trust is not recovery. Neither profile refresh
-nor admission failure changes existing ownership or checkpoints.
+### Discovery Admission
+
+Enabling discovery authorizes endpoint-selected roots, not unlimited retention
+of new origins. New-origin admission requires local approval in addition to
+valid log evidence. The ordinary `IdentityManager` flow MUST stage the first
+checkpoint for every unseen discovery origin until all mandatory protocol,
+status, current-peer, and freshness checks pass and configured `trustedEntities`
+accepts the verified current entity. Before publication, acceptance denial or
+protocol failure MUST discard those candidates without installing ownership or
+consuming slots.
+A claimed `gi`, successful `sg`, or valid history alone is not admission approval.
+
+When `trustedEntities` is absent, no acceptance decision exists. The manager
+MUST reject automatic admission of an unseen discovery origin with
+`CHECKPOINT_STORE_ERROR`; `discovery: true` alone does not authorize it. Already
+admitted origins remain usable under normal verification and acceptance rules.
+Applications needing protocol-only discovery can deliberately verify selected
+logs through direct readers before using them in the manager. This approves
+those selectors without adding an entity to `trustedEntities` or approving any
+application action. Applications MUST NOT turn unfiltered counterparty input
+into direct-reader calls to bypass manager admission.
+
+A direct-reader caller's explicit selection approves the target selector for
+that operation. It also approves predecessors reached through fully verified,
+signed migration links, subject to the existing cumulative limits. Merely
+fetching a referenced predecessor does not approve its admission. Direct-reader
+operations MUST defer every new-origin write until the requested verification
+and the complete migration chain succeed. In the manager flow, this approval
+instead comes from final counterparty acceptance and covers the verified chain;
+nested readers MUST NOT publish candidates early or treat internal reader
+construction as caller approval.
+
+Staged candidates and their admission decisions MUST NOT enter reusable
+verified-evidence caches or satisfy another invocation before publication.
+Coalesced resource work may share bytes, not admission authority. Before
+publication, recheck cancellation, retained scope ownership, and continuity
+against the exact state being replaced; a lost comparison requires reload and
+reverification. Every new origin in the operation MUST be approved before any
+is installed. Once publication starts, storage failure, cancellation, or a
+concurrent-state conflict may leave some authorized checkpoints installed;
+report failure and reconcile them without deleting trust. This does not require
+a cross-origin transaction or permit publication before all admission approvals.
+No successful result or positive cache entry may depend on an uncommitted
+candidate. Bindings may use invocation-local staging or an equivalent
+transaction; no new public admission-evaluator interface is required.
+
+Approved counterparties and deliberate direct-reader callers can still exhaust
+finite storage. Applications SHOULD bound their approved target set; rate limits
+alone do not prevent eventual exhaustion. Operator recovery increases the
+store's documented bound or explicitly migrates all checkpoint tuples, scope
+markers, and admission accounting into a larger store under a fenced procedure.
+Neither automatic expiry nor eviction may discard retained continuity to free
+slots. Restarting, profile refresh, or admission failure must not reset ownership
+or replace retained trust.
 
 ## Verification Convenience Factory
 

@@ -385,12 +385,13 @@ observe actual requests, errors, and checkpoint-store mutations.
 | Non-public profile permits `quorum none` | Discovery accepts the local trust decision; checks needing a verifiable timestamp still fail closed. |
 | Discovered policy has excessive nested or repeated groups | Permanent verification failure within bounded local work; no checkpoint or admission slot is installed. |
 | Unsafe resolved address, rebinding attempt, redirect, non-200 response, response-limit violation, timeout, or cancellation | Existing transport classification and shared budget apply; no alternate discovery URL, trust mode, or reset of checkpoint state. |
+| Authenticated record selects a private host with a configured exact-host or suffix allowance | Profile and log reads may use any valid HTTPS path or port there; TLS validation, permitted address classes, no redirects, and bounded reads still apply. Unmatched private hosts reject. |
 | Unknown selector or invalid evidence in a managed or caller-pinned registry | No discovery fallback, even if the log serves a valid profile. |
 | Profile attempts to supply URLs, credentials, freshness, or limits; policy `log` line names another resource URL | Unknown profile fields reject; policy URL is never followed; no registry credential is sent. |
 | Endpoint changes its valid profile between uncached operations | Each operation uses its own immutable profile snapshot; roots are not pinned; retained checkpoint continuity still applies. |
 | New profile accompanies rollback, equal-size root conflict, invalid consistency, or a failing store | Fail closed; no raw-scan fallback after consistency failure and no reset or replacement of retained trust. |
 | Same selector used several times within one operation, including migration | One profile snapshot; all reads consume the same operation budget. |
-| C2SP migration predecessor uses another advertised log | Discover and verify that exact selector; require normal predecessor authority, exact cutoff, ACTIVE state, cycle detection, and cumulative limits. Other methods still need registered readers. |
+| C2SP migration predecessor uses another advertised log | Discover and verify that exact selector; require normal predecessor authority, exact cutoff, ACTIVE state, cycle detection, and cumulative limits. Stage new-origin writes until the whole chain and applicable admission approval succeed. Other methods still need registered readers. |
 | Discovered selectors collide on checkpoint origin, or discovery-origin capacity is reached | Reject without using conflicting checkpoint state or evicting continuity state; existing origins remain usable at capacity. |
 | Required-bundle profile has no bundle keys, or history verification fails without installing a checkpoint | No retained-origin slot is consumed, even after repeated attempts with distinct prefixes. |
 | Two scopes race to install the first checkpoint for one origin | Only one scope can acquire ownership atomically; the other fails before using its checkpoint state. |
@@ -398,7 +399,14 @@ observe actual requests, errors, and checkpoint-store mutations.
 | Discovery opens an existing checkpoint record without a scope marker | `CHECKPOINT_STORE_ERROR`; no adoption, reset, or replacement store. |
 | Discovery and pinned readers use the same origin in a store | Reject the stored scope-marker mismatch. Integrators must still configure separate trust namespaces. |
 | Verified evidence is cached in a discovery manager and another manager uses pinned trust | No cross-context cache reuse. |
-| Valid discovery evidence but `trustedEntities` denies the counterparty | Acceptance still fails; discovery never adds an entity to the allowlist or grants application permission. |
+| Valid histories at many distinct prefixes, but `trustedEntities` rejects the governance ID or current entity-key pin | `CounterpartyNotAccepted`; no new-origin slot, ownership, checkpoint, or reusable provisional evidence from the denied invocation, including for migration predecessors. A later approved new origin can still be admitted. |
+| Discovery manager has no `trustedEntities` and encounters an unseen origin | `CHECKPOINT_STORE_ERROR`; no automatic admission or positive cache entry. Previously admitted origins remain usable without making an entity acceptance decision. |
+| Protocol, status, current-peer, freshness, or migration validation fails before publication | Discard all uncommitted new-origin candidates; existing trust remains intact and no new slot is consumed. |
+| Mandatory checks and configured acceptance succeed with staged new origins | Authorize the whole verified chain, publish with exact-state ownership/continuity checks, then permit return and caching. A lost comparison reloads and rechecks; storage failure prevents success. |
+| Accepted and denied invocations share resource work, or cancellation occurs before publication | No shared admission authority; denied or cancelled work cannot publish its candidates or cache provisional evidence. |
+| Failure or concurrent-state conflict occurs after authorized multi-origin publication starts | Return failure and discard uncommitted candidates; preserve and reconcile any already committed checkpoints. No cross-origin rollback or trust reset. |
+| Deliberate direct-reader operation uses a new target and signed migration predecessors | Selection approves the target and fully verified predecessors only after the requested operation succeeds. Internal manager reader construction or an unverified predecessor reference does not grant approval. |
+| Operator recovers exhausted discovery capacity | Increase the documented limit or perform a fenced larger-store migration preserving all checkpoints, scope markers, and admission accounting; no automatic expiry, eviction, or trust reset. |
 
 ## C2SP checkpoint continuity and storage
 

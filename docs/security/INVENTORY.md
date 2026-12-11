@@ -45,6 +45,10 @@ SDK ever opens a connection to a witness.
 Every default that reaches the network can be changed or disabled: resolver, HTTP transport, proxy, TLS options,
 timeouts, and registry/log URLs are all injectable (`OPERATIONS.md` in go, `docs/security.md` in ts/py).
 TLS certificate verification cannot be disabled through any SDK option (enforced: `readiness.sh` "TLS verification never disabled").
+Advertised-log discovery also uses configured `privateAddressHosts` allowances:
+counterparties can select matching private hosts and HTTPS paths or ports before
+entity acceptance. Admission approval controls retained checkpoint state, not
+these earlier requests; see the [discovery threat model](THREAT_MODEL.md#advertised-log-trust-design-not-shipped-coverage).
 
 ## Data inventory
 

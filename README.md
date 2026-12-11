@@ -61,8 +61,11 @@ at commit `1cd7119c901012f3dc15e09d2f6e2c847d2831ed`, with a local draft amendme
 for explicit [advertised-log trust](docs/sdk-design/11-c2sp-tlog-binding.md#advertised-log-trust).
 This amendment requires upstream specification agreement before release. It
 adds the opt-in `logTrust: { discovery: true }` configuration and
-`<log-prefix>/dnsid-trust-profile` discovery contract; SDK implementations and
-executable discovery coverage are not included in this repository change.
+`<log-prefix>/dnsid-trust-profile` discovery contract. New-origin retention
+requires [local admission approval](docs/sdk-design/11-c2sp-tlog-binding.md#discovery-admission):
+configured counterparty acceptance in the manager flow or deliberate direct-reader
+verification. SDK implementations and executable discovery coverage are not
+included in this repository change.
 
 `harness/py_adapter.py` imports dnsid-py in-process (installed editable into `.venv`).
 Setup rebuilds Go and reinstalls the selected Python checkout on every run.

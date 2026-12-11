@@ -210,7 +210,9 @@ Discovery MUST require HTTPS with certificate validation, exact `200 OK`, no
 redirects, validated destination addresses, bounded reads, and a finite shared
 verification budget. Non-HTTPS prefixes fail before discovery I/O, including in
 `testnet` and `private-*`. Private-network access requires explicit local
-transport policy. Fetching a profile MUST NOT forward registry API credentials.
+transport policy. Hostname allowances also cover counterparty-selected paths
+and ports on those hosts; record authentication does not authorize internal
+network access. Fetching a profile MUST NOT forward registry API credentials.
 The profile MUST NOT select alternative resource URLs, credentials, freshness,
 or resource limits. No alternate discovery resource is defined.
 
@@ -228,11 +230,21 @@ reset retained checkpoint state. Retained checkpoint state MUST identify its
 exact discovery scope, with atomic first admission and durable ownership when
 checkpoint storage is durable. A conflicting scope, or an existing checkpoint
 whose discovery ownership cannot be established, MUST fail closed without
-adopting or resetting it. Failed reads that install no checkpoint MUST NOT
-consume permanent selector capacity. DNSSEC requirements remain local verifier
-policy. The mode does not establish independent witness operation, external
-approval of the accountable entity, or application authorization, and MUST NOT
-be represented as independently anchored public transparency assurance. An
+adopting or resetting it. New-origin retention MUST require local admission
+approval in addition to valid evidence. In an identity-manager flow, defer all
+new-origin writes until mandatory verification and configured counterparty
+acceptance succeed; absent acceptance is not approval. A deliberate direct-reader
+selection instead approves its target and fully verified signed migration
+predecessors. Protocol failure before publication, acceptance denial, and mere
+reference retrieval MUST NOT consume permanent selector capacity. Provisional
+evidence MUST NOT become reusable verified evidence before checkpoint publication.
+Admission and the first checkpoint write remain atomic, with exact-state
+continuity checks at publication. Capacity recovery MUST preserve retained
+checkpoints and ownership rather than expire or evict them. DNSSEC requirements
+remain local verifier policy. The mode does not establish independent witness
+operation, external approval of the accountable entity, or application
+authorization, and MUST NOT be represented as independently anchored public
+transparency assurance. An
 endpoint compromise can replace roots or completeness signers. Verifiers that
 need independently accepted roots MUST use Section 4's out-of-band trust paths.
 
