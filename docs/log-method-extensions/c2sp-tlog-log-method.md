@@ -230,13 +230,15 @@ reset retained checkpoint state. Retained checkpoint state MUST identify its
 exact discovery scope, with atomic first admission and durable ownership when
 checkpoint storage is durable. A conflicting scope, or an existing checkpoint
 whose discovery ownership cannot be established, MUST fail closed without
-adopting or resetting it. New-origin retention MUST require local admission
-approval in addition to valid evidence. In an identity-manager flow, defer all
-new-origin writes until mandatory verification and configured counterparty
-acceptance succeed; absent acceptance is not approval. A deliberate direct-reader
-selection instead approves its target and fully verified signed migration
-predecessors. Protocol failure before publication, acceptance denial, and mere
-reference retrieval MUST NOT consume permanent selector capacity. Provisional
+adopting or resetting it. Explicit local opt-in to advertised-log trust authorizes
+admission of previously unseen logs, subject to mandatory verification and finite
+storage limits. In an identity-manager flow, defer all new-origin writes until
+mandatory verification and any configured counterparty acceptance succeed.
+A counterparty allowlist is optional; its absence MUST NOT prevent admission,
+while an empty configured list denies all. A deliberate direct-reader selection
+instead approves its target and fully verified signed migration predecessors.
+Protocol failure before publication, acceptance denial, and mere reference
+retrieval MUST NOT consume permanent selector capacity. Provisional
 evidence MUST NOT become reusable verified evidence before checkpoint publication.
 Admission and the first checkpoint write remain atomic, with exact-state
 continuity checks at publication. Capacity recovery MUST preserve retained

@@ -396,11 +396,11 @@ with that one trust input (`profiles` as `trustProfiles`), `transport` set to
 minutes, maximum stream-bundle lifetime 10 minutes, allowed clock skew zero.
 Discovery construction performs no profile fetch; retrieval starts only when a
 bound reader is used, after record authentication in `VerifyDomain`. Automatic
-retention of new origins additionally requires configured `trustedEntities` and
-successful protocol, current-peer, freshness, and acceptance checks under
-[Discovery Admission](11-c2sp-tlog-binding.md#discovery-admission). With acceptance
-absent, new-origin admission fails as `CHECKPOINT_STORE_ERROR`; already admitted
-origins remain usable. Construction remains lazy and does not approve selectors.
+retention of new origins is authorized by `discovery: true` after successful
+protocol, status, current-peer, and freshness checks, subject to the finite store
+limit under [Discovery Admission](11-c2sp-tlog-binding.md#discovery-admission).
+`trustedEntities` is optional; when configured, acceptance must also succeed,
+with `[]` denying all. Construction remains lazy and does not install selectors.
 
 Private-host allowances apply to counterparty-selected discovery destinations,
 not only logs the operator intended to reach. A hostname or suffix allowance
@@ -498,8 +498,9 @@ verify` reads; there are no SDK-local aliases.
 | File sets `trustedEntities: [a]`, overlay omits it | Result is `[a]`. |
 | File `logTrust.managed`, environment `DNSID_LOG_POLICY_URL` | Result is `policyUrl` only. |
 | File/code `logTrust.discovery: true` | Lazy discovery registry using the effective transport and fixed 10-minute checkpoint/bundle defaults; no discovery I/O or admission during construction. |
-| Discovery manager encounters an unseen origin with `trustedEntities` absent | `CHECKPOINT_STORE_ERROR` on admission; no retained slot, checkpoint, or positive cache entry. Deliberate direct-reader verification can approve selected logs first. |
+| Discovery manager encounters an unseen origin with `trustedEntities` absent | Admit after all mandatory checks pass, subject to the finite store limit; no entity acceptance decision or prior direct-reader approval is required. |
 | Discovery manager encounters an unseen origin and configured `trustedEntities` accepts the verified entity | Admit only after all mandatory checks pass, including for verified migration predecessors. |
+| Discovery manager encounters an unseen origin and configured `trustedEntities` rejects the entity or is `[]` | `CounterpartyNotAccepted`; no new-origin slot, checkpoint, or reusable provisional evidence. |
 | `logTrust.discovery: false`, or discovery combined with any other trust member | `ArgumentError` before network I/O. |
 | File `logTrust.discovery: true`, environment `DNSID_LOG_TRUST_PROFILE_FILE` | Result is the environment profile only; the atomic section replacement disables discovery. |
 | Discovery selected with custom DNS, CA bundle, or private hosts | Profile and log reads use those transport settings, even for counterparty-selected paths and ports on allowed private hosts; HTTP prefixes, redirects, and disallowed addresses remain rejected. |

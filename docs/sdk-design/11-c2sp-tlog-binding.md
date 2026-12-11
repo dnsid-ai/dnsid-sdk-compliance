@@ -1353,35 +1353,34 @@ checkpoint state is used, including after reopening storage.
 
 ### Discovery Admission
 
-Enabling discovery authorizes endpoint-selected roots, not unlimited retention
-of new origins. New-origin admission requires local approval in addition to
-valid log evidence. The ordinary `IdentityManager` flow MUST stage the first
-checkpoint for every unseen discovery origin until all mandatory protocol,
-status, current-peer, and freshness checks pass and configured `trustedEntities`
-accepts the verified current entity. Before publication, acceptance denial or
-protocol failure MUST discard those candidates without installing ownership or
-consuming slots.
-A claimed `gi`, successful `sg`, or valid history alone is not admission approval.
+Enabling `discovery: true` explicitly authorizes automatic admission of previously
+unseen logs using endpoint-selected roots, subject to verification and the finite
+store limit. It does not require `trustedEntities` or prior direct-reader approval.
+The ordinary `IdentityManager` flow MUST stage the first checkpoint for every
+unseen discovery origin until all mandatory protocol, status, current-peer, and
+freshness checks pass. If `trustedEntities` is configured, it MUST also accept the
+verified current entity, including any configured key pins. An empty list denies
+all. Before publication, acceptance denial or protocol failure MUST discard those
+candidates without installing ownership or consuming slots. A claimed `gi`,
+successful `sg`, or valid history alone does not satisfy these checks.
 
-When `trustedEntities` is absent, no acceptance decision exists. The manager
-MUST reject automatic admission of an unseen discovery origin with
-`CHECKPOINT_STORE_ERROR`; `discovery: true` alone does not authorize it. Already
-admitted origins remain usable under normal verification and acceptance rules.
-Applications needing protocol-only discovery can deliberately verify selected
-logs through direct readers before using them in the manager. This approves
-those selectors without adding an entity to `trustedEntities` or approving any
-application action. Applications MUST NOT turn unfiltered counterparty input
-into direct-reader calls to bypass manager admission.
+When `trustedEntities` is absent, the manager MUST admit verified unseen origins
+under the explicit discovery configuration without making an entity acceptance
+decision. Absence of that list MUST NOT cause `CHECKPOINT_STORE_ERROR`. Already
+admitted origins remain usable under normal verification and any configured
+acceptance rules. Neither log admission nor absence of an allowlist approves an
+application action. Applications MUST NOT use direct-reader calls to bypass
+configured counterparty acceptance.
 
 A direct-reader caller's explicit selection approves the target selector for
 that operation. It also approves predecessors reached through fully verified,
 signed migration links, subject to the existing cumulative limits. Merely
 fetching a referenced predecessor does not approve its admission. Direct-reader
 operations MUST defer every new-origin write until the requested verification
-and the complete migration chain succeed. In the manager flow, this approval
-instead comes from final counterparty acceptance and covers the verified chain;
-nested readers MUST NOT publish candidates early or treat internal reader
-construction as caller approval.
+and the complete migration chain succeed. In the manager flow, the explicit
+discovery configuration authorizes admission of the verified chain only after all
+mandatory checks and any configured counterparty acceptance succeed. Nested readers
+MUST NOT publish candidates early or treat internal reader construction as approval.
 
 Staged candidates and their admission decisions MUST NOT enter reusable
 verified-evidence caches or satisfy another invocation before publication.
@@ -1397,10 +1396,12 @@ No successful result or positive cache entry may depend on an uncommitted
 candidate. Bindings may use invocation-local staging or an equivalent
 transaction; no new public admission-evaluator interface is required.
 
-Approved counterparties and deliberate direct-reader callers can still exhaust
-finite storage. Applications SHOULD bound their approved target set; rate limits
-alone do not prevent eventual exhaustion. Operator recovery increases the
-store's documented bound or explicitly migrates all checkpoint tuples, scope
+With no `trustedEntities`, any counterparty that passes mandatory verification can
+consume retained-origin capacity. Configured allowlists and deliberate direct-reader
+selection can also admit enough origins to exhaust finite storage. Applications
+SHOULD bound their target set where feasible; rate limits alone do not prevent
+eventual exhaustion. Operator recovery increases the store's documented bound or
+explicitly migrates all checkpoint tuples, scope
 markers, and admission accounting into a larger store under a fenced procedure.
 Neither automatic expiry nor eviction may discard retained continuity to free
 slots. Restarting, profile refresh, or admission failure must not reset ownership

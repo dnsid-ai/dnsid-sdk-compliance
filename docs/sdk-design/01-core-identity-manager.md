@@ -213,17 +213,18 @@ perform network work or mutate verified evidence. It is not proof that a request
 signature has passed: profiles still perform signature and replay checks.
 
 Advertised-log discovery MUST defer new-origin checkpoint admission until all
-mandatory checks and configured acceptance succeed, as defined by
+mandatory checks and any configured acceptance succeed, as defined by
 [Discovery Admission](11-c2sp-tlog-binding.md#discovery-admission). Denied
 counterparties cannot consume new retained-origin slots, including through
 migration predecessors. Provisional evidence with uncommitted candidates is
 not eligible for positive caching or reuse by another invocation.
 
 Without `trustedEntities`, protocol verification proceeds without making a
-counterparty acceptance decision. This does not authorize retention of unseen
-discovery origins: the manager fails that admission as `CHECKPOINT_STORE_ERROR`.
-Applications may explicitly approve selected logs through direct-reader
-verification first; ordinary verification can reuse their retained state.
+counterparty acceptance decision. Explicit `discovery: true` authorizes retention
+of previously unseen discovery origins after all mandatory verification checks
+pass, subject to the finite store limit; no allowlist or prior direct-reader
+verification is required. Configured acceptance, including an empty deny-all
+list, remains enforced for both new and previously admitted origins.
 `VerifiedDomain` remains identity evidence,
 not a durable `trusted=true` assertion; policy decisions MUST NOT be cached in
 it. Its lifetime does not promise continued acceptance. Applications requiring a
@@ -779,7 +780,7 @@ FUNCTION VerifyDomain(domain: string, peerCert?: TLSCertificate) -> VerifiedDoma
   EnforceCounterpartyAcceptance(result)
   RequireFreshIdentityEvidence(result, freshDNSLookup=true)
   IF pendingDiscovery THEN
-    CommitDiscoveryAdmission(result)  // Requires configured acceptance; exact-state checks and bounded writes.
+    CommitDiscoveryAdmission(result)  // Explicit discovery opt-in; any configured acceptance has passed.
     RequireFreshIdentityEvidence(result, freshDNSLookup=true)
     IF cache != nil AND dnsTTL > ZeroDuration THEN
       cache.Put(domain, result)
@@ -825,10 +826,12 @@ internal code layout. Both acceptance and the final freshness check MUST run
 before every successful return; neither may be skipped when the other fails.
 `HasPendingDiscoveryAdmission` and `CommitDiscoveryAdmission` are also internal
 coordination, not required public APIs. The manager discards uncommitted
-candidates on any failure. Commit requires configured acceptance of the current
-verified entity, including pins, and covers every new origin in the verified
-migration chain. A final store conflict, cancellation, or publication failure
-MUST prevent return or caching of a successful result. Stored checkpoints that
+candidates on any failure. Commit requires explicit discovery configuration and
+all mandatory checks, plus acceptance of the current verified entity and its pins
+if `trustedEntities` is configured. It covers every new origin in the verified
+migration chain, with exact-state checks and bounded writes. A final store
+conflict, cancellation, or publication failure MUST prevent return or caching of
+a successful result. Stored checkpoints that
 were committed before an indeterminate storage failure remain subject to the
 [checkpoint-store contract](11-c2sp-tlog-binding.md#trusted-checkpoint-store-contract).
 The pseudocode places acceptance first because a policy denial is deterministic
