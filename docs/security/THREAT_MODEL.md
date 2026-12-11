@@ -19,11 +19,12 @@ Trust boundaries, from most to least trusted by the SDK:
 
 | Zone | Trusted for | Not trusted for |
 |---|---|---|
-| Integrator code and configuration | Policy: DNSSEC mode, trusted-entity allowlist, timeouts, injected resolver/transport/KMS | — (it is the principal) |
+| Integrator code and configuration | Policy: DNSSEC mode, trusted-entity allowlist, timeouts, injected resolver/transport/KMS, caller trust profiles for other operators' logs | — (it is the principal) |
 | Bundled trust roots (tlog public keys, witness keys) | Authenticity of `log.dnsid.*` checkpoints | Anything else |
+| Caller trust profiles (tlog policy, bundle signer keys) | Authenticity of checkpoints for the one exact `lr` scope and log prefix each profile names | Other logs; replacing a bundled root |
 | DNS answer for `_dnsid.<domain>` | Location of keys/status; record signature `sg` is verified against `ek` | Freshness beyond TTL; integrity unless DNSSEC-validated resolver injected |
 | JWKS / status hosts | Content, after TLS + host pinning + size caps | Availability; being non-malicious (they are the counterparty's) |
-| Registry / log | Signed evidence (incl. witness cosignatures inside checkpoints), checked against bundled roots | Anything unsigned |
+| Registry / log | Signed evidence (incl. witness cosignatures inside checkpoints), checked against bundled roots or caller trust profiles | Anything unsigned |
 | Counterparty input (JWT, HTTP signature, record text) | Nothing until fully parsed, bounded, and verified | Everything |
 
 **Privileged components:** none in the SDK. Private keys live in the integrator's file system (`~/.dnsid`,
@@ -78,6 +79,21 @@ SDK exposes but cannot make for them.
 | C5 | **Compromised maintainer account** | Push/release as maintainer | Org-level 2FA enforced, 18/18 members; signed commits required; no ruleset bypass; publish restricted to release automation (`release/next` PRs) | Single maintainer approval suffices today (`required_approving_review_count: 1`) |
 | C6 | **Compromised CI / release pipeline** | Poisoned artifact with a valid-looking release | All actions SHA-pinned (readiness ❌ otherwise); reusable workflows `on: pull_request` so forks get no secrets; GitHub-hosted runners; SBOM generated in-pipeline; **ts: npm trusted publisher allows `stage publish` only — CI stages, a maintainer approves with 2FA (`npm stage approve`), so repo + CI compromise alone cannot make a package live** | go/py: repo + CI compromise together could still publish — go signing deferred |
 | C7 | **Secrets in history** | Credential leak on publish | gitleaks full history in readiness, clean on all repos | Full history published (verified clean) |
+
+### Advertised-log trust design (not shipped coverage)
+
+The opt-in [advertised-log trust mode](../sdk-design/11-c2sp-tlog-binding.md#advertised-log-trust)
+adds an endpoint-selected trust boundary. These are required mitigations, not
+claims about released SDKs or deployed profile endpoints.
+
+| Threat | Required mitigation | Residual / owner |
+|---|---|---|
+| A record directs discovery to an internal host or attacker endpoint | Authenticate `sg` before discovery; canonical HTTPS prefix, validated addresses, no redirects, bounded reads and shared budget; never forward registry API credentials | `privateAddressHosts` explicitly permits matching private or loopback destinations, including counterparty-selected paths and ports before acceptance. Use narrow allowances; TLS and other address restrictions remain mandatory. Authenticating `sg` does not independently approve the entity or destination. |
+| The selected log replaces its policy, witnesses, or completeness signer | Exact profile binding and key-role validation; immutable snapshot per operation; all normal proofs, lifecycle signatures, freshness, status, and continuity checks remain mandatory | The HTTPS endpoint controls current roots; no first-use pin. It can misrepresent completeness or witness independence. Use pinned profiles for independent assurance. |
+| Discovery weakens an existing pinned policy or contaminates cached trust | Exclusive configuration variant; no fallback from pinned/managed trust; separate cache contexts and checkpoint stores for the same origin across trust modes | The integrator owns store separation and explicit configuration changes. |
+| A small policy repeats nested groups to consume CPU | Limit directives, group references, depth, and fully expanded expression size before counting or evaluation; bounded local work shares the verification budget | Response-byte limits alone do not bound CPU work. |
+| Counterparties serve valid histories to exhaust selector capacity | Explicit discovery opt-in authorizes unseen logs; stage new-origin candidates until all mandatory checks and any configured entity acceptance pass. Direct callers deliberately approve selected targets and fully verified migration predecessors. No denied invocation installs new ownership, consumes slots, or caches provisional evidence. Enforce a finite retained-origin limit without eviction or trust reset. | Without `trustedEntities`, any counterparty passing mandatory checks can consume capacity. Allowlists and direct-reader selection can restrict targets but do not guarantee capacity remains available. Rate limits alone do not prevent eventual exhaustion. Recovery increases capacity or performs a fenced migration preserving all retained trust. |
+| Restart, concurrent scopes, or migration reset or mix continuity | Persist immutable discovery scope with checkpoints and exact atomic comparisons; retain admission limits; normal migration routing and cumulative limits; reject missing ownership or collisions without resetting state | Old discovery stores need an explicit provenance-backed metadata migration; capacity recovery must preserve retained trust. |
 
 ### Known Foundry design (not shipped coverage)
 

@@ -334,6 +334,81 @@ loaded as an SDK trust catalog. Operational trust material remains the reviewed
 snapshot vendored by each SDK release. `reason` text documents the expected
 selection outcome but is not a normative error string.
 
+## C2SP trust profile catalogs
+
+The normative behavior is defined by the binding's
+[trust profile catalog](../11-c2sp-tlog-binding.md#trust-profile-catalogs),
+[managed trust](../11-c2sp-tlog-binding.md#dnsid-managed-trust), and
+[policy acceptance](../11-c2sp-tlog-binding.md#checkpoint-proof-and-policy-verification)
+rules. There are no shared vectors for these scenarios yet; SDK-native tests
+MUST cover them until shared vectors are added.
+
+| Scenario | Required result |
+|---|---|
+| Generic factory with two caller profiles for different logs | Each exact `lr` selects its own profile and policy; an `lr` for neither log fails closed. |
+| Managed factory with an additional caller profile | Managed selectors still select managed entries; the caller selector selects the caller profile. |
+| Caller profile with the same selector as a managed entry | `ArgumentError` at construction; the managed entry is not replaced. |
+| Two profiles with the same selector | `ArgumentError` at construction. |
+| Two profiles whose derived origins are equal, such as `http://log.example` under `testnet` and `https://log.example` under `public` | `ArgumentError` at construction. |
+| Checkpoint for one entry's origin signed under another entry's policy | Rejected; no checkpoint state changes for either origin. |
+| Profile with an empty `bundle_verifier_keys` array | Accepted; readers for that entry use the bounded raw scanner. `requireStreamBundle` with that profile is `ArgumentError`. |
+| Policy with no `log` line, or a witness key that is not a `0x04` cosignature key | Rejected as an invalid policy. |
+| Policy with two logs; checkpoint for origin A signed only by log B | Rejected; B's signature does not satisfy A's log-signature requirement. |
+| A log and witness encode the same public key under different note-key types or names | Reject role overlap, including profiles with no bundle keys. |
+| Policy exceeds a directive, member-reference, group-depth, or expanded-expression limit, including repeated earlier groups | Reject as an invalid policy with bounded local work; no recursive expansion before the bound check. |
+| Invalid configured profile, including public `quorum none` | `ArgumentError` at construction, before network I/O. |
+| Catalog destination begins with valid MIGRATION from another configured entry | Verify and stitch the exact predecessor cutoff under its own policy, for scanner and bundle sources. Unknown selectors, invalid authority, terminal state, cycles, or cumulative-limit violations fail closed without discovery. |
+| `public` reference with a policy whose quorum is `none`, or whose origin log key is not Ed25519 | Rejected as an invalid policy before evidence is accepted. |
+| `testnet` reference with a policy whose quorum is `none` | Accepted as an explicit local trust decision. |
+| Policy `log` line with a URL that differs from the bound log prefix | The URL is not fetched; resources come from the bound prefix only. |
+
+## C2SP advertised-log trust
+
+The normative behavior is defined by [Advertised-Log Trust](../11-c2sp-tlog-binding.md#advertised-log-trust)
+and the local [method amendment](../../log-method-extensions/c2sp-tlog-log-method.md#41-explicit-advertised-log-trust).
+These are required SDK-native integration scenarios, not executable shared
+vectors or claims of current SDK support. Use hermetic HTTPS fixtures and
+observe actual requests, errors, and checkpoint-store mutations.
+
+| Scenario | Required result |
+|---|---|
+| Generic factory with `discovery: true`, transport, and a positive bundle lifetime | Constructs without discovery I/O; supports different exact HTTPS log selectors without a caller catalog. |
+| Discovery combined with profiles, policy document, policy URL, or direct bundle keys; `discovery: false`; missing/invalid discovery bundle lifetime | `ArgumentError` before network I/O. |
+| Discovery fetcher lacks a required guarantee, or a scan limit exceeds the fixed entry-bundle maximum | `ArgumentError` at construction before network I/O, regardless of the eventual scope. |
+| Missing or invalid `sg` on a record advertising a reachable log | No profile or log request to that advertised endpoint. |
+| Canonical log prefix includes a path and non-default port | Fetch exactly `<prefix>/dnsid-trust-profile`; preserve the path and port. |
+| Unsupported method, malformed/noncanonical `lr`, or HTTP prefix in any scope | Reject before discovery I/O; do not infer another method or HTTPS URL. |
+| Valid profile with bundle keys and valid signed history | Existing bundle, checkpoint, quorum, proof, lifecycle, chain, freshness, and status checks all pass before verification succeeds. |
+| Empty bundle-key array | Use the bounded complete scanner; required-bundle mode fails without accepting evidence. |
+| Wrong scope, prefix, origin, unknown/duplicate member or version, malformed/duplicate key, colliding bundle key ID, or role overlap | Permanent verification failure; no checkpoint advancement. |
+| Public profile permits `quorum none`, omits a required witness, or uses an unsupported origin-log key | Reject under existing public-policy rules. |
+| Non-public profile permits `quorum none` | Discovery accepts the local trust decision; checks needing a verifiable timestamp still fail closed. |
+| Discovered policy has excessive nested or repeated groups | Permanent verification failure within bounded local work; no checkpoint or admission slot is installed. |
+| Unsafe resolved address, rebinding attempt, redirect, non-200 response, response-limit violation, timeout, or cancellation | Existing transport classification and shared budget apply; no alternate discovery URL, trust mode, or reset of checkpoint state. |
+| Authenticated record selects a private host with a configured exact-host or suffix allowance | Profile and log reads may use any valid HTTPS path or port there; TLS validation, permitted address classes, no redirects, and bounded reads still apply. Unmatched private hosts reject. |
+| Unknown selector or invalid evidence in a managed or caller-pinned registry | No discovery fallback, even if the log serves a valid profile. |
+| Profile attempts to supply URLs, credentials, freshness, or limits; policy `log` line names another resource URL | Unknown profile fields reject; policy URL is never followed; no registry credential is sent. |
+| Endpoint changes its valid profile between uncached operations | Each operation uses its own immutable profile snapshot; roots are not pinned; retained checkpoint continuity still applies. |
+| New profile accompanies rollback, equal-size root conflict, invalid consistency, or a failing store | Fail closed; no raw-scan fallback after consistency failure and no reset or replacement of retained trust. |
+| Same selector used several times within one operation, including migration | One profile snapshot; all reads consume the same operation budget. |
+| C2SP migration predecessor uses another advertised log | Discover and verify that exact selector; require normal predecessor authority, exact cutoff, ACTIVE state, cycle detection, and cumulative limits. Stage new-origin writes until the whole chain and applicable admission approval succeed. Other methods still need registered readers. |
+| Discovered selectors collide on checkpoint origin, or discovery-origin capacity is reached | Reject without using conflicting checkpoint state or evicting continuity state; existing origins remain usable at capacity. |
+| Required-bundle profile has no bundle keys, or history verification fails without installing a checkpoint | No retained-origin slot is consumed, even after repeated attempts with distinct prefixes. |
+| Two scopes race to install the first checkpoint for one origin | Only one scope can acquire ownership atomically; the other fails before using its checkpoint state. |
+| Registry is recreated with the same checkpoint store | Retain scope ownership and admission accounting; a conflicting selector still fails. |
+| Discovery opens an existing checkpoint record without a scope marker | `CHECKPOINT_STORE_ERROR`; no adoption, reset, or replacement store. |
+| Discovery and pinned readers use the same origin in a store | Reject the stored scope-marker mismatch. Integrators must still configure separate trust namespaces. |
+| Verified evidence is cached in a discovery manager and another manager uses pinned trust | No cross-context cache reuse. |
+| Valid histories at many distinct prefixes, but `trustedEntities` rejects the governance ID or current entity-key pin | `CounterpartyNotAccepted`; no new-origin slot, ownership, checkpoint, or reusable provisional evidence from the denied invocation, including for migration predecessors. A later approved new origin can still be admitted. |
+| Discovery manager has `discovery: true`, no `trustedEntities`, and encounters unseen target and signed migration-predecessor origins | Admit the whole verified chain after all mandatory checks pass, subject to the finite store limit; publish checkpoints before return or caching. No entity acceptance decision, caller catalog, or prior direct-reader approval is required. |
+| Discovery manager has `trustedEntities: []` and encounters an unseen origin | `CounterpartyNotAccepted`; no new-origin slot, ownership, checkpoint, or reusable provisional evidence. |
+| Protocol, status, current-peer, freshness, or migration validation fails before publication | Discard all uncommitted new-origin candidates; existing trust remains intact and no new slot is consumed. |
+| Mandatory checks and any configured acceptance succeed with staged new origins | Authorize the whole verified chain, publish with exact-state ownership/continuity checks, then permit return and caching. A lost comparison reloads and rechecks; storage failure prevents success. |
+| Accepted and denied invocations share resource work, or cancellation occurs before publication | No shared admission authority; denied or cancelled work cannot publish its candidates or cache provisional evidence. |
+| Failure or concurrent-state conflict occurs after authorized multi-origin publication starts | Return failure and discard uncommitted candidates; preserve and reconcile any already committed checkpoints. No cross-origin rollback or trust reset. |
+| Deliberate direct-reader operation uses a new target and signed migration predecessors | Selection approves the target and fully verified predecessors only after the requested operation succeeds. Internal manager reader construction or an unverified predecessor reference does not grant approval. |
+| Operator recovers exhausted discovery capacity | Increase the documented limit or perform a fenced larger-store migration preserving all checkpoints, scope markers, and admission accounting; no automatic expiry, eviction, or trust reset. |
+
 ## C2SP checkpoint continuity and storage
 
 The normative behavior is defined by the binding's

@@ -36,6 +36,8 @@ SDK ever opens a connection to a witness.
 | Status URL from the TXT record | `verify(domain)` | Default — host chosen by the domain owner | HTTPS GET, no body, no auth | Agent lifecycle state (active / suspended / revoked …) | go, ts, py |
 | `api.dnsid.ai` / `api.dev.dnsid.ai` | Registry client (issuance, rotation, publication) | **Opt-in** — `DEFAULT_REGISTRY_URL` in ts/py registry packages; go has no default and requires the URL. Only reached from control-plane calls, never from `verify` | Signed publication requests: domain, public keys, governance ID | Status, receipts | ts, py (go: caller-supplied URL only) |
 | `log.dnsid.ai` / `log.dev.dnsid.ai` | C2SP transparency-log read/write | **Opt-in** — only when a `c2sptlog` log registry is configured. Public trust roots for these logs are bundled in source | Log entries (public keys, domain, event type); checkpoint reads | Checkpoints (with embedded witness cosignatures), inclusion proofs | go, ts, py |
+| Log prefixes and policy URLs named in caller log trust | C2SP transparency-log read | **Opt-in** — only hosts the integrator configures through a trust profile, policy document, or policy URL | Checkpoint, tile, bundle, and policy reads | Checkpoints (with embedded witness cosignatures), tiles, stream bundles, policy | go, ts, py for one caller trust input; several caller profiles are design only |
+| HTTPS log prefix from authenticated `lr`, including migration predecessors | Advertised-log trust discovery and subsequent C2SP reads | **Opt-in, design only** — `logTrust.discovery: true`; not a fallback for pinned trust | Profile GET without registry API credentials, then existing checkpoint/tile/bundle reads | Version 1 trust profile with endpoint-selected policy and bundle keys; normal log evidence | Required design for go, ts, py; implementation and endpoint deployment not established |
 | OIDC issuer / `token_endpoint` (integrator-supplied) | OIDC token exchange helper | **Opt-in** — integrator passes the issuer | Signed client assertion (DNSid JWT) | Access token | go, ts, py |
 | AWS KMS (`kms.<region>.amazonaws.com`) | Signing with `key/aws` (go), `@dnsid-ai/key-aws` (ts), `AwsKmsKeyProvider` (py) | **Opt-in** — only if that provider is constructed | Raw message for Ed25519; raw message or digest for ECDSA; AWS credentials from the integrator's environment | Signature | go, ts, py |
 | GCP Cloud KMS | Signing with `key/gcp` (go), `@dnsid-ai/key-gcp` (ts), `GoogleKmsKeyProvider` (py) | **Opt-in** — only if that provider is constructed | Raw Ed25519 message; GCP credentials from the integrator's environment | Signature | go, ts, py |
@@ -43,6 +45,10 @@ SDK ever opens a connection to a witness.
 Every default that reaches the network can be changed or disabled: resolver, HTTP transport, proxy, TLS options,
 timeouts, and registry/log URLs are all injectable (`OPERATIONS.md` in go, `docs/security.md` in ts/py).
 TLS certificate verification cannot be disabled through any SDK option (enforced: `readiness.sh` "TLS verification never disabled").
+Advertised-log discovery also uses configured `privateAddressHosts` allowances:
+counterparties can select matching private hosts and HTTPS paths or ports before
+entity acceptance. Admission approval controls retained checkpoint state, not
+these earlier requests; see the [discovery threat model](THREAT_MODEL.md#advertised-log-trust-design-not-shipped-coverage).
 
 ## Data inventory
 

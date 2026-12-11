@@ -1,5 +1,12 @@
 # DNSid C2SP TLog Method Specification
 
+Local draft amendment: Section 4.1 adds explicit advertised-log trust and updates
+the related policy, bundle-key, and assurance rules. This copy is based on DNSid
+specification revision `1cd7119c901012f3dc15e09d2f6e2c847d2831ed` and is no longer
+an unchanged mirror. The amendment requires upstream specification agreement
+before release. Existing TXT, lifecycle-entry, checkpoint, and bundle encodings
+are unchanged.
+
 This is the corrected pre-1.0 `c2sp-tlog` contract. The method name, envelope
 `v:1`, and `dnsid-c2sp-stream-bundle@v1` remain unchanged. Signature-independent
 event identity and predecessor chaining replace the earlier development rules;
@@ -94,8 +101,8 @@ stream-id     = 1*( unreserved / pct-encoded / "." / "-" / "_" / "~" )
 The `scope` component identifies the verification scope of the log deployment.
 
 - `public` identifies a public log intended for unauthenticated Internet-scale verification.
-- `testnet` identifies a local, development, or non-production deployment whose trust anchors and witness policy are obtained out of band.
-- Values beginning with `private-` identify private or consortium deployments whose trust anchors, access credentials, log endpoints, and witness policy are obtained out of band.
+- `testnet` identifies a local, development, or non-production deployment whose trust anchors and witness policy are obtained out of band unless the verifier explicitly selects Section 4.1.
+- Values beginning with `private-` identify private or consortium deployments whose trust anchors, log endpoints, and witness policy are obtained out of band unless the verifier explicitly selects Section 4.1. Access credentials remain out-of-band configuration.
 
 For `public` scope, `log-prefix` MUST be an `https` URI. For `testnet` and `private-*` scopes, `log-prefix` SHOULD be an `https` URI, but MAY be an `http` URI when permitted by local policy.
 
@@ -149,9 +156,9 @@ For `public` scope, verification is possible without prior authorization by retr
 - enough lifecycle-stream information to resolve fresh complete logged state
   when required.
 
-For `public` scope, the deployment MUST publish a policy file in the C2SP `tlog-policy` format for the log. The policy MUST identify an accepted log key whose key name is the checkpoint origin derived from `log-prefix`, the accepted witness keys, and the witness quorum rule. The policy MUST be available from a stable deployment specification, an applicable DNSid Log Method Registry reference, local verifier configuration, or from the fixed resource `log-prefix` followed by `/dnsid-policy`. A verifier MUST obtain the C2SP policy from a source accepted by local policy before accepting DNSid C2SP tlog proofs. A policy fetched from `log-prefix` followed by `/dnsid-policy` is advisory unless its digest, signing key, distribution channel, registry entry, or another trust anchor is accepted by verifier policy. A verifier MUST NOT accept a public-scope policy solely because it was served by the same endpoint named in `lr`.
+For `public` scope, the deployment MUST publish a policy file in the C2SP `tlog-policy` format for the log. The policy MUST identify an accepted log key whose key name is the checkpoint origin derived from `log-prefix`, the accepted witness keys, and the witness quorum rule. The policy MUST be available from a stable deployment specification, an applicable DNSid Log Method Registry reference, local verifier configuration, the fixed resource `log-prefix` followed by `/dnsid-policy`, or the trust-profile resource defined in Section 4.1. A verifier MUST obtain the C2SP policy from a source accepted by local policy before accepting DNSid C2SP tlog proofs. A policy fetched from `log-prefix` followed by `/dnsid-policy` is advisory unless its digest, signing key, distribution channel, registry entry, or another trust anchor is accepted by verifier policy. Unless the verifier explicitly selects Section 4.1, it MUST NOT accept a public-scope policy solely because it was served by the same endpoint named in `lr`.
 
-For `testnet` and `private-*` scopes, the verifier MUST obtain trust anchors, witness policy, access credentials, and data-source endpoints out of band. Such deployments MAY restrict read access, provided that verifiers in the declared verification scope can obtain entries or portable proofs sufficient to verify inclusion, timestamps, and lifecycle state.
+For `testnet` and `private-*` scopes, the verifier MUST obtain trust anchors, witness policy, and data-source endpoints out of band unless it explicitly selects Section 4.1. Access credentials MUST remain out-of-band configuration. Such deployments MAY restrict read access, provided that verifiers in the declared verification scope can obtain entries or portable proofs sufficient to verify inclusion, timestamps, and lifecycle state.
 
 A verifier does not need write access to the log. Verification requires read access to relevant log data and software capable of:
 
@@ -166,6 +173,82 @@ A verifier does not need write access to the log. Verification requires read acc
   required.
 
 Verification MAY use an untrusted indexer, mirror, API service, or portable proof bundle. For stronger assurance, verifiers SHOULD verify C2SP proofs locally and SHOULD obtain log checkpoints from more than one source or from witnesses accepted by local policy.
+
+### 4.1. Explicit Advertised-Log Trust
+
+A verifier MAY explicitly delegate log trust to the HTTPS endpoint selected by
+an authenticated DNSid record's `lr`. This is a local verifier trust decision,
+never a default or a decision requested by the record. It MUST NOT be used as
+fallback after unknown catalog selection or failure of independently configured
+trust. The verifier MUST authenticate the record signature before discovery;
+a direct log-reader caller instead explicitly selects the reference to verify.
+
+The log publishes a version 1 trust profile at exactly
+`{log-prefix}/dnsid-trust-profile`. Append the literal resource path without
+replacing an existing prefix path or port. The profile is a UTF-8 JSON object
+with exactly these members:
+
+| Member | Meaning |
+|---|---|
+| `version` | JSON integer `1`. |
+| `scope` | Exact scope from the selected canonical `lr`. |
+| `log_prefix` | Exact canonical HTTPS log prefix from that `lr`. |
+| `tlog_policy` | String containing the complete accepted C2SP policy bytes encoded as UTF-8, without newline normalization. |
+| `bundle_verifier_keys` | Array of accepted signed-note Ed25519 bundle-verifier key strings; empty selects complete raw scanning. |
+
+Unknown versions or members, duplicate JSON members, malformed policy or keys,
+origin mismatch, duplicate bundle keys or key IDs, and overlap between bundle,
+checkpoint-log, or witness public-key roles MUST fail closed. The policy's log
+key name MUST equal the checkpoint origin derived from `log_prefix`. A bundle
+key ID MUST select exactly one key. Log and witness roles MUST also use distinct
+public keys, regardless of note-key encoding or name. Policy parsing and quorum
+evaluation MUST enforce finite local-work limits before expanding reused or
+nested groups; bounding response bytes alone is insufficient. Existing
+public-scope log-signature and witness-quorum requirements still apply.
+
+Discovery MUST require HTTPS with certificate validation, exact `200 OK`, no
+redirects, validated destination addresses, bounded reads, and a finite shared
+verification budget. Non-HTTPS prefixes fail before discovery I/O, including in
+`testnet` and `private-*`. Private-network access requires explicit local
+transport policy. Hostname allowances also cover counterparty-selected paths
+and ports on those hosts; record authentication does not authorize internal
+network access. Fetching a profile MUST NOT forward registry API credentials.
+The profile MUST NOT select alternative resource URLs, credentials, freshness,
+or resource limits. No alternate discovery resource is defined.
+
+The verifier accepts the profile's policy and bundle keys for that exact
+selector only, separately from the bundle being verified. It MUST still verify
+all checkpoint signatures, quorum, proofs, lifecycle signatures, context,
+chain, completeness, freshness, and checkpoint continuity. Failed discovery or
+verification MUST NOT downgrade to a different trust mode. Migration predecessor
+reads require the same checks and normal recursion and resource limits.
+
+This mode delegates current trust-root selection to the HTTPS endpoint. It does
+not pin roots on first use: each uncached verification obtains a new profile
+snapshot and uses it consistently throughout that operation. Changes MUST NOT
+reset retained checkpoint state. Retained checkpoint state MUST identify its
+exact discovery scope, with atomic first admission and durable ownership when
+checkpoint storage is durable. A conflicting scope, or an existing checkpoint
+whose discovery ownership cannot be established, MUST fail closed without
+adopting or resetting it. Explicit local opt-in to advertised-log trust authorizes
+admission of previously unseen logs, subject to mandatory verification and finite
+storage limits. In an identity-manager flow, defer all new-origin writes until
+mandatory verification and any configured counterparty acceptance succeed.
+A counterparty allowlist is optional; its absence MUST NOT prevent admission,
+while an empty configured list denies all. A deliberate direct-reader selection
+instead approves its target and fully verified signed migration predecessors.
+Protocol failure before publication, acceptance denial, and mere reference
+retrieval MUST NOT consume permanent selector capacity. Provisional
+evidence MUST NOT become reusable verified evidence before checkpoint publication.
+Admission and the first checkpoint write remain atomic, with exact-state
+continuity checks at publication. Capacity recovery MUST preserve retained
+checkpoints and ownership rather than expire or evict them. DNSSEC requirements
+remain local verifier policy. The mode does not establish independent witness
+operation, external approval of the accountable entity, or application
+authorization, and MUST NOT be represented as independently anchored public
+transparency assurance. An
+endpoint compromise can replace roots or completeness signers. Verifiers that
+need independently accepted roots MUST use Section 4's out-of-band trust paths.
 
 ## 5. Log Entry Model
 
@@ -526,9 +609,12 @@ name, a literal `+`, and the lowercase eight-hex-digit key hash. Version 1
 contains exactly one bundle signature. Bundle-verifier keys and their authority
 to assert `trusted-index` completeness MUST be configured or distributed through
 a channel accepted independently of the bundle and independently of the log
-checkpoint policy. A bundle signer is not thereby a C2SP log signer or witness.
+checkpoint policy, except when Section 4.1 explicitly accepts a separately
+fetched trust profile containing both. A bundle signer is not thereby a C2SP
+log signer or witness.
 
-The verifier obtains the exact accepted `tlog-policy` document independently,
+The verifier obtains the exact accepted `tlog-policy` document independently
+or through the explicitly selected Section 4.1 profile,
 computes `SHA-256` over those bytes, and compares it to `policy_hash` before
 using the checkpoint. The decoded checkpoint MUST satisfy that policy, its
 origin MUST match `lr`, and its tree size MUST equal `complete_through_size`.
@@ -768,7 +854,7 @@ cannot obtain enough history to reconstruct the selected stream.
 
 Witness cosignatures improve protection against split-view attacks by requiring independent parties to cosign checkpoints after consistency checks. Witnesses do not validate DNSid event semantics, do not replace DNSid event signatures, and do not necessarily store log entries. A witnessed checkpoint can prove that a log state was observed by accepted witnesses, but it does not prove that any given DNSid event is semantically valid.
 
-An unwitnessed self-operated log provides limited assurance. It can prove inclusion relative to a log operator's own signed checkpoint, but the same operator can present split views, selectively withhold entries, reset local state, or lose durability. Public deployments MUST require independent witness cosignatures; high-assurance non-public deployments SHOULD require them. Public and high-assurance deployments SHOULD use mirrors or archives for durability.
+An unwitnessed self-operated log provides limited assurance. It can prove inclusion relative to a log operator's own signed checkpoint, but the same operator can present split views, selectively withhold entries, reset local state, or lose durability. Public deployments MUST require independent witness cosignatures; high-assurance non-public deployments SHOULD require them. Section 4.1 verifiers still require the public witness quorum but accept endpoint-selected keys without establishing operator independence; they MUST NOT claim independently anchored public transparency. Public and high-assurance deployments SHOULD use mirrors or archives for durability.
 
 Verifiers that rely on an indexer, API service, mirror, archive, or portable proof bundle trust that service for completeness unless they independently verify completeness through scanning, monitoring, cross-checking checkpoints, or another policy-approved mechanism. A verifier MUST NOT treat absence of a REVOCATION or RETIREMENT event as meaningful unless the queried stream history is complete for the required range.
 

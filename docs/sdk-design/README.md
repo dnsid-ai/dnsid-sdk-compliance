@@ -12,7 +12,11 @@ This is a conservative managed-service and SDK profile over the current base
 protocol draft. It does not claim that every conforming DNSid implementation
 must make the same choices, and no base-protocol edit is required before
 implementing it. Concrete C2SP semantics remain requirements of the mutable
-C2SP log-method specification and its SDK binding.
+C2SP log-method specification and its SDK binding. The explicit
+[advertised-log trust](11-c2sp-tlog-binding.md#advertised-log-trust) addition is a
+local draft amendment to that method specification and requires upstream
+agreement before release. Its requirements and native conformance scenarios do
+not establish current SDK implementation or service endpoint availability.
 
 Implementation coverage and the 2026-10-27 release review are tracked in
 [implementations/README.md](implementations/README.md), including tested release
