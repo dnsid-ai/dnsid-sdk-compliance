@@ -358,6 +358,36 @@ MUST cover them until shared vectors are added.
 | `testnet` reference with a policy whose quorum is `none` | Accepted as an explicit local trust decision. |
 | Policy `log` line with a URL that differs from the bound log prefix | The URL is not fetched; resources come from the bound prefix only. |
 
+## C2SP advertised-log trust
+
+The normative behavior is defined by [Advertised-Log Trust](../11-c2sp-tlog-binding.md#advertised-log-trust)
+and the local [method amendment](../../log-method-extensions/c2sp-tlog-log-method.md#41-explicit-advertised-log-trust).
+These are required SDK-native integration scenarios, not executable shared
+vectors or claims of current SDK support. Use hermetic HTTPS fixtures and
+observe actual requests, errors, and checkpoint-store mutations.
+
+| Scenario | Required result |
+|---|---|
+| Generic factory with `discovery: true`, transport, and a positive bundle lifetime | Constructs without discovery I/O; supports different exact HTTPS log selectors without a caller catalog. |
+| Discovery combined with profiles, policy document, policy URL, or direct bundle keys; `discovery: false`; missing/invalid discovery bundle lifetime | `ArgumentError` before network I/O. |
+| Missing or invalid `sg` on a record advertising a reachable log | No profile or log request to that advertised endpoint. |
+| Canonical log prefix includes a path and non-default port | Fetch exactly `<prefix>/dnsid-trust-profile`; preserve the path and port. |
+| Unsupported method, malformed/noncanonical `lr`, or HTTP prefix in any scope | Reject before discovery I/O; do not infer another method or HTTPS URL. |
+| Valid profile with bundle keys and valid signed history | Existing bundle, checkpoint, quorum, proof, lifecycle, chain, freshness, and status checks all pass before verification succeeds. |
+| Empty bundle-key array | Use the bounded complete scanner; required-bundle mode fails without accepting evidence. |
+| Wrong scope, prefix, origin, unknown/duplicate member or version, malformed/duplicate key, colliding bundle key ID, or role overlap | Permanent verification failure; no checkpoint advancement. |
+| Public profile permits `quorum none`, omits a required witness, or uses an unsupported origin-log key | Reject under existing public-policy rules. |
+| Unsafe resolved address, rebinding attempt, redirect, non-200 response, response-limit violation, timeout, or cancellation | Existing transport classification and shared budget apply; no alternate discovery URL, trust mode, or reset of checkpoint state. |
+| Unknown selector or invalid evidence in a managed or caller-pinned registry | No discovery fallback, even if the log serves a valid profile. |
+| Profile attempts to supply URLs, credentials, freshness, or limits; policy `log` line names another resource URL | Unknown profile fields reject; policy URL is never followed; no registry credential is sent. |
+| Endpoint changes its valid profile between uncached operations | Each operation uses its own immutable profile snapshot; roots are not pinned; retained checkpoint continuity still applies. |
+| New profile accompanies rollback, equal-size root conflict, invalid consistency, or a failing store | Fail closed; no raw-scan fallback after consistency failure and no reset or replacement of retained trust. |
+| Same selector used several times within one operation, including migration | One profile snapshot; all reads consume the same operation budget. |
+| C2SP migration predecessor uses another advertised log | Discover and verify that exact selector; require normal predecessor authority, exact cutoff, ACTIVE state, cycle detection, and cumulative limits. Other methods still need registered readers. |
+| Discovered selectors collide on checkpoint origin, or a retained-selector resource limit is reached | Reject without using conflicting checkpoint state or evicting continuity state to proceed. |
+| Discovery result reaches a manager using pinned trust, or two registries share checkpoint storage across discovery and pinned trust for one origin | Prevent cross-context cache reuse; cross-mode shared-store configuration is prohibited. |
+| Valid discovery evidence but `trustedEntities` denies the counterparty | Acceptance still fails; discovery never adds an entity to the allowlist or grants application permission. |
+
 ## C2SP checkpoint continuity and storage
 
 The normative behavior is defined by the binding's

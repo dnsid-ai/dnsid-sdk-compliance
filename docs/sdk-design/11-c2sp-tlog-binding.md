@@ -20,13 +20,15 @@ This document defines the language-agnostic SDK design for the DNSid
 [`06-log-bindings.md`](06-log-bindings.md) and does not change the shared
 `LogEvent` model.
 
-The authoritative DNSid wire contract is the
+The DNSid wire contract is the
 [C2SP TLog Method Specification](../log-method-extensions/c2sp-tlog-log-method.md),
-copied unchanged from `log-method-extensions/c2sp-tlog-log-method.md` in the
-DNSid specification repository at revision `1cd7119c901012f3dc15e09d2f6e2c847d2831ed`.
-This immutable source includes reference syntax, event mappings, and the complete
-bundle schema/signature/freshness rules. The SDK mapping
-below does not replace that method specification. The focused corrected-contract
+based on `log-method-extensions/c2sp-tlog-log-method.md` in the DNSid specification
+repository at revision `1cd7119c901012f3dc15e09d2f6e2c847d2831ed`, with a local
+draft amendment for explicit advertised-log trust. The amendment changes trust
+bootstrap rules, not TXT records, lifecycle entries, or bundles. It requires
+upstream specification agreement before release; this copy is no longer an
+unchanged snapshot of that revision. The SDK mapping below does not replace
+that method specification. The focused corrected-contract
 checks are documented under [conformance](conformance/README.md#c2sp-event-identity).
 Earlier signed `fixtures/c2sp-*.json` and cross-SDK matrix results predate this
 correction and are not evidence of compliance with it; their replacement and
@@ -1094,8 +1096,10 @@ completeness mode, event entries and proofs, computed logged state, expiry, and
 bundle signature. The reader requires the expected normalized FQDN and exact
 complete `lr`; values selected by the bundle itself are not sufficient.
 Accepted bundle verifier keys and the policy document are supplied independently
-of the log origin and bundle. The discovery object
-`{log-prefix}/dnsid-bundle-signer`, when present, is never a trust anchor.
+of the log origin and bundle, except when the caller explicitly selects
+[advertised-log trust](#advertised-log-trust). That mode accepts them from a
+separately fetched trust profile, never from the bundle itself. The discovery
+object `{log-prefix}/dnsid-bundle-signer`, when present, is never a trust anchor.
 Multiple accepted bundle verifier keys MAY overlap during a coordinated signer
 rotation. Accepting the bundle signer and its asserted completeness mode is a
 local policy decision; the reader still verifies the checkpoint and witness
@@ -1156,20 +1160,29 @@ closed. Historical inclusion MAY still be reported separately. A fresh logged
 
 ## Scope and Trust Policy
 
+The table describes independently configured trust. Explicit
+[advertised-log trust](#advertised-log-trust) instead accepts endpoint-selected
+roots over HTTPS in any scope, without establishing independent assurance.
+It does not relax public checkpoint or quorum validation.
+
 | Scope | Transport and trust expectations |
 |---|---|
 | `public` | HTTPS, independently anchored policy, accepted log signature, independent witness quorum, durable public read surface, and complete logged-state mechanism. |
 | `testnet` | Out-of-band local trust anchors; HTTP and self-witnessing may be accepted only by explicit local policy. |
 | `private-*` | Out-of-band endpoints, credentials, trust anchors, witness policy, and completeness guarantees for the declared verifier population. |
 
-SDK defaults MUST NOT label a self-witnessed deployment `public`. Log keys,
-witness keys, accountable-entity keys, and operational keys are separate roles.
+SDK defaults MUST NOT label a self-witnessed deployment `public`.
+Advertised-log trust does not establish witness independence and MUST NOT be
+represented as independently witnessed public transparency. Public-scope
+checkpoint signature and nonempty witness-quorum requirements still apply.
+Log keys, witness keys, accountable-entity keys, and operational keys are
+separate roles.
 
 ## Trust Profiles
 
-A DNSid C2SP trust profile is versioned, independently distributed JSON that
-binds one exact log scope and prefix to its C2SP policy and accepted stream-bundle
-signers:
+A DNSid C2SP trust profile is versioned JSON that binds one exact log scope and
+prefix to its C2SP policy and accepted stream-bundle signers. Profiles are
+independently distributed unless the caller selects advertised-log trust:
 
 ```json
 {
@@ -1197,17 +1210,86 @@ local application policy and are not profile members.
 
 An official service profile is selected explicitly and shipped through a
 versioned SDK or release/configuration channel. SDKs MUST also accept a
-caller-supplied profile in the same format. They MUST NOT infer a profile from
+caller-supplied profile in the same format. Unless the caller explicitly selects
+[advertised-log trust](#advertised-log-trust), SDKs MUST NOT infer a profile from
 an identity's `lr`, or automatically trust a profile, policy, or signer fetched
-from the log origin. A copy served at the log origin, including
-`dnsid-bundle-signer`, is discovery and deployment diagnostics only.
+from the log origin. Outside that mode, copies served at the log origin are
+discovery and deployment diagnostics only. `dnsid-bundle-signer` never becomes
+a trust anchor.
 
 `bundle_verifier_keys` is an array so a profile can accept old and new signers
 during rotation. The operator distributes `[old, new]` before changing the
 active signer and removes `old` only after the compatibility window. A client
 that did not receive the transition fails closed after cutover. Automatic
-root-key update requires a separately designed signed-metadata system and is
-not part of this profile.
+root-key update for independently pinned trust requires a separately designed
+signed-metadata system and is not part of this profile. Advertised-log trust
+instead delegates current root selection to the HTTPS endpoint as described below.
+
+## Advertised-Log Trust
+
+Bindings MUST support an explicit `discovery: true` variant in the generic
+verification factory. This variant lets a caller trust any supported
+`c2sp-tlog` reference selected by an authenticated DNSid record without supplying
+a catalog entry for that log. Omission preserves existing behavior. Discovery
+MUST NOT be enabled by a record tag, registry response, unknown catalog selector,
+or failure of configured trust. It is mutually exclusive with `trustProfiles`,
+`policyDocument`, `policyUrl`, and direct `bundleVerifierKeys`; `false` is not a
+trust variant. The managed factory does not enable it.
+
+Discovery is read-only and has this sequence:
+
+1. In the ordinary `IdentityManager` flow, authenticate `sg` before any
+   discovery request. Parse the complete canonical `lr`; unsupported methods,
+   malformed references, and non-HTTPS log prefixes fail without discovery I/O.
+   Direct reader callers explicitly select the reference themselves.
+2. Fetch exactly `{log-prefix}/dnsid-trust-profile`, appending the literal path
+   to the canonical prefix without dropping any existing path or port. Require
+   `200 OK` and use the same bounded safe resource fetcher as all log reads.
+   `maxPolicyBytes` also bounds the complete UTF-8 JSON profile response and
+   defaults to 1 MiB. Redirects, unsafe addresses, and oversized responses fail
+   closed. Never fall back to `dnsid-policy`, `dnsid-bundle-signer`, another
+   origin, or managed roots.
+3. Validate the complete version 1 [trust profile](#trust-profiles), including
+   duplicate/unknown members, key-role separation, exact scope and canonical
+   prefix, and derived checkpoint origin. The profile cannot redirect resource
+   reads or supply credentials, freshness settings, or resource limits. Never
+   forward registry API credentials in profile or log-resource requests.
+4. Construct an ordinary exact-profile reader with the validated profile,
+   existing scanner/bundle verification, caller limits, shared fetcher, and
+   shared checkpoint store. Do not implement proof or lifecycle verification
+   a second time. An empty bundle-key list selects the bounded scanner;
+   `requireStreamBundle` with such a discovered profile fails before accepting
+   evidence. Public-scope policy requirements remain unchanged.
+
+Fetch one profile snapshot per selector for each uncached verification
+operation and keep it immutable through all checks in that operation. Migration
+predecessors use the same discovery policy for C2SP references and normal
+registered readers for other supported methods, subject to the existing shared
+budget, cycle, depth, history, and response-byte limits. A predecessor reference
+is untrusted input; fetching its profile does not authenticate the migration.
+The reconstructed predecessor authority MUST still verify the migration signature.
+Discovery MUST NOT introduce an unbounded registry-wide profile or reader cache.
+Existing verified-evidence caching remains subject to its original expiry and
+context-isolation rules; it does not pin discovered roots for future refreshes.
+
+This mode trusts the authenticated record's choice of log and that log's current
+HTTPS endpoint for checkpoint keys, witness policy, and bundle completeness
+signers. It does not require DNSSEC beyond the caller's configured DNSSEC mode,
+does not independently approve the accountable entity, and MUST NOT change
+`trustedEntities` or application authorization. Distinct witness keys do not
+prove distinct operators. Endpoint compromise can replace trust roots and
+misrepresent completeness, even while lifecycle signatures remain mandatory.
+
+There is no trust-on-first-use root pin or signed root-update mechanism in this
+mode. A later uncached verification fetches a new profile; changes are accepted
+only through the same HTTPS and profile checks and never reset retained
+checkpoint state. Rollback, fork, invalid consistency, and store failures remain
+fatal. Use independently supplied profiles when endpoint-controlled key updates
+are unacceptable. Discovery registries MUST NOT share checkpoint storage with
+pinned or managed registries for the same origin. The catalog's origin-collision
+rule also applies to discovered selectors; a conflicting selector fails closed
+before checkpoint state is used. Any retained selector bindings need a finite
+limit; reaching it fails without evicting continuity state.
 
 ## Verification Convenience Factory
 
@@ -1239,6 +1321,7 @@ INTERFACE C2spBoundedResourceFetcher
 END
 
 TYPE C2spTlogVerificationOptions
+  discovery?: boolean               // true explicitly trusts the advertised HTTPS log
   trustProfiles?: []C2spTlogTrustProfile
   policyDocument?: bytes
   policyUrl?: string
@@ -1263,7 +1346,11 @@ Names are illustrative. A language binding may call the bounded resource
 fetcher a transport and may express cancellation, deadlines, durations, and
 capability declarations idiomatically, but it preserves the same behavior.
 
-Exactly one of `trustProfiles`, `policyDocument`, and `policyUrl` is required.
+Exactly one of `discovery: true`, `trustProfiles`, `policyDocument`, and
+`policyUrl` is required. Discovery defers profile retrieval until a bound reader
+is used, after record authentication in the ordinary verification flow; factory
+construction performs no discovery I/O. `maxBundleLifetime` is required and
+positive in discovery mode because a later profile may contain bundle keys.
 `trustProfiles` MUST contain at least one profile. When it is selected, direct
 bundle verifier keys MUST NOT also be supplied, and readers are selected under
 the [trust profile catalog](#trust-profile-catalogs) rules.
@@ -1275,16 +1362,18 @@ through discovery. Testnet and deployment tooling SHOULD export the policy URL
 as separate trusted configuration, including any non-default port, rather than
 asking an application to reconstruct it from `lr`.
 
-The effective bundle verifier keys come from each trust profile or the direct
-`bundleVerifierKeys` option, and are evaluated separately for each profile.
+The effective bundle verifier keys come from each configured or discovered trust
+profile or the direct `bundleVerifierKeys` option, and are evaluated separately
+for each profile.
 When a set is empty, readers for that profile or policy use the standard
-bounded raw scanner. When it contains one or more independently trusted
+bounded raw scanner. When it contains one or more accepted
 verifier keys, those readers use stream bundles as the preferred evidence
 source for ordinary reader operations. `maxBundleLifetime` is required and
 positive when any effective set is nonempty; bundle byte and event limits
 retain finite SDK defaults. `requireStreamBundle` requires at least one
 verifier key in every supplied profile, or in the direct option, and disables
-raw-scan fallback. This mode is useful for
+raw-scan fallback. In discovery mode, enforce that key requirement when the
+profile is obtained, before accepting evidence. This mode is useful for
 deployment validation and environments where an unexpectedly unavailable bundle
 endpoint must be visible as failure.
 
@@ -1403,8 +1492,10 @@ restart-ephemeral and direct deployments needing rollback protection across
 restarts to inject durable storage.
 
 The factory eagerly validates mutually exclusive options, ranges, URL shape,
-fetcher capabilities, policy retrieval, and policy syntax. Validation that
-depends on a later `lr`, such as whether the policy covers its checkpoint
+fetcher capabilities, configured policy retrieval, and policy syntax. Discovery
+profile retrieval and validation occur when the bound reader is used, and their
+failures are verification errors rather than constructor option errors.
+Validation that depends on a later `lr`, such as whether the policy covers its checkpoint
 origin, fails when that reader is constructed or first used, before evidence is
 accepted.
 
@@ -1674,7 +1765,11 @@ Each SDK implementation provides tests for:
   noncanonical references;
 - the [trust catalog scenarios](conformance/README.md#c2sp-trust-profile-catalogs),
   including several caller profiles, managed plus caller profiles, and
-  construction-time rejection of duplicate selectors and colliding origins; and
+  construction-time rejection of duplicate selectors and colliding origins;
+- the [advertised-log trust scenarios](conformance/README.md#c2sp-advertised-log-trust),
+  including authenticated-record ordering, safe exact-profile discovery,
+  immutable operation snapshots, endpoint-controlled root updates without
+  checkpoint reset, migration, and isolation from pinned trust and acceptance; and
 - shared published vectors accepted and rejected identically by every SDK.
 
 Factory integration tests use a maintained local or hermetic fixture rather
