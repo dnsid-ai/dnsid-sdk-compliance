@@ -56,8 +56,13 @@ dnsid-sdk-compliance/
 ```
 
 The [DNSid C2SP TLog Method Specification](docs/log-method-extensions/c2sp-tlog-log-method.md)
-is copied unchanged from `log-method-extensions/c2sp-tlog-log-method.md` in
-`dnsid-ietf-spec` at commit `1cd7119c901012f3dc15e09d2f6e2c847d2831ed`.
+is based on `log-method-extensions/c2sp-tlog-log-method.md` in `dnsid-ietf-spec`
+at commit `1cd7119c901012f3dc15e09d2f6e2c847d2831ed`, with a local draft amendment
+for explicit [advertised-log trust](docs/sdk-design/11-c2sp-tlog-binding.md#advertised-log-trust).
+This amendment requires upstream specification agreement before release. It
+adds the opt-in `logTrust: { discovery: true }` configuration and
+`<log-prefix>/dnsid-trust-profile` discovery contract; SDK implementations and
+executable discovery coverage are not included in this repository change.
 
 `harness/py_adapter.py` imports dnsid-py in-process (installed editable into `.venv`).
 Setup rebuilds Go and reinstalls the selected Python checkout on every run.

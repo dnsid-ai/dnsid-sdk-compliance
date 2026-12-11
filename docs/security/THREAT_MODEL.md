@@ -80,6 +80,19 @@ SDK exposes but cannot make for them.
 | C6 | **Compromised CI / release pipeline** | Poisoned artifact with a valid-looking release | All actions SHA-pinned (readiness ❌ otherwise); reusable workflows `on: pull_request` so forks get no secrets; GitHub-hosted runners; SBOM generated in-pipeline; **ts: npm trusted publisher allows `stage publish` only — CI stages, a maintainer approves with 2FA (`npm stage approve`), so repo + CI compromise alone cannot make a package live** | go/py: repo + CI compromise together could still publish — go signing deferred |
 | C7 | **Secrets in history** | Credential leak on publish | gitleaks full history in readiness, clean on all repos | Full history published (verified clean) |
 
+### Advertised-log trust design (not shipped coverage)
+
+The opt-in [advertised-log trust mode](../sdk-design/11-c2sp-tlog-binding.md#advertised-log-trust)
+adds an endpoint-selected trust boundary. These are required mitigations, not
+claims about released SDKs or deployed profile endpoints.
+
+| Threat | Required mitigation | Residual / owner |
+|---|---|---|
+| A record directs discovery to an internal host or attacker endpoint | Authenticate `sg` before discovery; canonical HTTPS prefix, validated addresses, no redirects, bounded reads and shared budget; never forward registry API credentials | Authenticating `sg` does not independently approve the entity. The integrator explicitly delegates log selection. |
+| The selected log replaces its policy, witnesses, or completeness signer | Exact profile binding and key-role validation; immutable snapshot per operation; all normal proofs, lifecycle signatures, freshness, status, and continuity checks remain mandatory | The HTTPS endpoint controls current roots; no first-use pin. It can misrepresent completeness or witness independence. Use pinned profiles for independent assurance. |
+| Discovery weakens an existing pinned policy or contaminates cached trust | Exclusive configuration variant; no fallback from pinned/managed trust; separate cache contexts and checkpoint stores for the same origin across trust modes | The integrator owns store separation and explicit configuration changes. |
+| Repeated selectors or migration exhaust resources or reset continuity | Shared verification budget, migration cycle/depth/byte limits, bounded selector retention; reject origin collisions and limit exhaustion without evicting continuity state | Endpoint unavailability remains a verification failure. |
+
 ### Known Foundry design (not shipped coverage)
 
 Required mitigations for the [Foundry design](../sdk-design/13-known-foundry.md).

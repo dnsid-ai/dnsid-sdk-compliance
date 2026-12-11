@@ -53,6 +53,7 @@ TYPE FoundryConfig                 // consumed only by Known Foundry create (13)
 END
 
 TYPE LogTrust
+  discovery?: boolean               // true trusts the authenticated lr's advertised HTTPS profile (11: Advertised-Log Trust)
   managed?: boolean                 // true selects the embedded managed catalog (11: DNSid-Managed Trust)
   profiles?: []object               // trust profile documents (11: Trust Profiles, Trust Profile Catalogs)
   policyDocument?: bytes            // trusted tlog-policy document (11: Verification Convenience Factory)
@@ -72,9 +73,10 @@ END
 `LogTrust` MUST contain exactly one variant when `Construct` uses it; zero or
 more than one fails with `ArgumentError`. The one permitted combination is
 `managed: true` with `profiles`, which adds caller profiles to the managed
-catalog. `managed: false` and an empty `profiles` list are rejected with
-`ArgumentError`; omit the field instead. When the caller supplies
-`deps.logRegistry`, `logTrust` is not inspected. `logTrust` is atomic under
+catalog. `discovery: true` is a separate variant and MUST NOT be combined with
+any other trust member. `discovery: false`, `managed: false`, and an empty
+`profiles` list are rejected with `ArgumentError`; omit the field instead.
+When the caller supplies `deps.logRegistry`, `logTrust` is not inspected. `logTrust` is atomic under
 merge: a later source that sets any variant replaces the whole section.
 
 `dnsid.identity` is present only when the source supplies at least one identity
@@ -239,7 +241,7 @@ rejected.
 | `DNSID_KEY_STORE` | `keySource.keyStorePath` | string |
 
 Configuration fields without a variable (`policyFlags`, `maxKeyAge`,
-`statusCheckInterval`, `trustedEntities`, `logTrust.managed`,
+`statusCheckInterval`, `trustedEntities`, `logTrust.discovery`, `logTrust.managed`,
 `keySource.entityKeyPath`, `foundry.organizationId`, `foundry.governanceId`, and all
 profile settings) are set through the deployment file or the code overlay.
 Foundry create rejects configuration that contains `dnsid.identity`, including
@@ -271,10 +273,21 @@ not core identity construction or counterparty policy.
 | Section | Maps to |
 |---|---|
 | `dnsid` | `DnsidConfig`, validated by the `IdentityManager` constructor. |
-| `logTrust` | `LogTrust`; exactly one of `managed`, `profiles` (inline array of documents), or `policyUrl`, or `managed` together with `profiles`. `policyDocument` has no file member; supply it through `DNSID_LOG_POLICY_FILE` or code. |
+| `logTrust` | `LogTrust`; exactly one of `discovery: true`, `managed: true`, `profiles` (inline array of documents), or `policyUrl`, or `managed: true` together with `profiles`. `policyDocument` has no file member; supply it through `DNSID_LOG_POLICY_FILE` or code. |
 | `registry` | `RegistryConfig`, validated by the `RegistryClient` constructor. |
 | `foundry` | `FoundryConfig`, a plain data type owned by this loader; the loader checks members and types, and the [Foundry module](13-known-foundry.md#configuration-and-trust) validates and resolves values. |
 | `keySource` | `KeySource`; availability and provider settings validated by the selected factory. |
+
+To trust any authenticated record's supported HTTPS C2SP log rather than a
+preconfigured catalog, select the separate opt-in variant:
+
+```json
+{ "logTrust": { "discovery": true } }
+```
+
+This delegates current log, witness, and bundle-signer roots to the advertised
+HTTPS endpoint. It does not independently approve the entity or establish
+independent public transparency. See [Advertised-Log Trust](11-c2sp-tlog-binding.md#advertised-log-trust).
 
 For Foundry create, a file can add:
 
@@ -375,21 +388,24 @@ set to a bounded safe fetcher constructed from `loaded.dnsid.transport`, and wit
 `additionalProfiles` set to `profiles` when present. All
 selected log readers therefore honor the effective DNS resolver, `caBundlePath`,
 and `privateAddressHosts`, without changing managed trust or freshness defaults.
-`profiles` alone, `policyDocument`, and `policyUrl` call the
+`discovery: true`, `profiles` alone, `policyDocument`, and `policyUrl` call the
 [generic factory](11-c2sp-tlog-binding.md#verification-convenience-factory)
-with that one trust input (`profiles` as `trustProfiles`), `transport` set to `loaded.dnsid.transport` so the
-policy fetch honors `caBundlePath` and `privateAddressHosts`, and the same
-fixed defaults the managed factory documents: checkpoint maximum age 10
+with that one trust input (`profiles` as `trustProfiles`), `transport` set to
+`loaded.dnsid.transport` so policy/profile fetches honor `caBundlePath` and
+`privateAddressHosts`, and the same fixed defaults the managed factory documents: checkpoint maximum age 10
 minutes, maximum stream-bundle lifetime 10 minutes, allowed clock skew zero.
+Discovery construction performs no profile fetch; retrieval starts only when a
+bound reader is used, after record authentication in `VerifyDomain`.
 Freshness, limits, and bundle requirements are not loadable; a deployment that
 needs different values constructs the registry with the generic factory and
 injects `deps.logRegistry`.
 
 For durable checkpoint trust, application code explicitly opens the store,
-constructs either the generic or managed registry with `trustedCheckpointStore`,
-and injects that registry as `deps.logRegistry`. Neither loader construction
-path initializes or resets checkpoint storage. Both factories use the same
-[checkpoint-store contract](11-c2sp-tlog-binding.md#trusted-checkpoint-store-contract);
+constructs either the generic (including discovery) or managed registry with
+`trustedCheckpointStore`, and injects that registry as `deps.logRegistry`.
+Neither loader construction path initializes or resets checkpoint storage.
+Discovery and independently pinned registries MUST NOT share a store for the
+same origin. Both factories use the same [checkpoint-store contract](11-c2sp-tlog-binding.md#trusted-checkpoint-store-contract);
 managed trust does not prevent durable-store injection. A loader MUST NOT accept
 and silently ignore a persistence setting for managed trust.
 
@@ -465,6 +481,10 @@ verify` reads; there are no SDK-local aliases.
 | File sets `trustedEntities: [a]`, overlay sets `[]` | Result is `[]`, deny all. |
 | File sets `trustedEntities: [a]`, overlay omits it | Result is `[a]`. |
 | File `logTrust.managed`, environment `DNSID_LOG_POLICY_URL` | Result is `policyUrl` only. |
+| File/code `logTrust.discovery: true` | Lazy discovery registry using the effective transport and fixed 10-minute checkpoint/bundle defaults; no discovery I/O during construction. |
+| `logTrust.discovery: false`, or discovery combined with any other trust member | `ArgumentError` before network I/O. |
+| File `logTrust.discovery: true`, environment `DNSID_LOG_TRUST_PROFILE_FILE` | Result is the environment profile only; the atomic section replacement disables discovery. |
+| Discovery selected with custom DNS, CA bundle, or private hosts | Profile and log reads use those transport settings; HTTP log prefixes and redirects remain rejected. |
 | `DNSID_LOG_POLICY_FILE` and `DNSID_LOG_POLICY_URL` both set | Construction fails with `ArgumentError`; the loader does not pick one. |
 | `logTrust` loaded, `deps.logRegistry` supplied | Caller's registry used; loaded trust ignored. |
 | Caller injects a generic or managed registry with a durable checkpoint store | The same registry/store is used; loaders do not initialize, replace, or reset it. |
