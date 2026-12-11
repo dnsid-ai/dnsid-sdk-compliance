@@ -404,8 +404,10 @@ For durable checkpoint trust, application code explicitly opens the store,
 constructs either the generic (including discovery) or managed registry with
 `trustedCheckpointStore`, and injects that registry as `deps.logRegistry`.
 Neither loader construction path initializes or resets checkpoint storage.
-Discovery and independently pinned registries MUST NOT share a store for the
-same origin. Both factories use the same [checkpoint-store contract](11-c2sp-tlog-binding.md#trusted-checkpoint-store-contract);
+Discovery stores must preserve the checkpoint's `discoveryScope` and finite
+origin-admission accounting across reopening. Existing records without discovery
+ownership fail closed; the loader never migrates or adopts them. Discovery and
+independently pinned registries MUST NOT share a store for the same origin. Both factories use the same [checkpoint-store contract](11-c2sp-tlog-binding.md#trusted-checkpoint-store-contract);
 managed trust does not prevent durable-store injection. A loader MUST NOT accept
 and silently ignore a persistence setting for managed trust.
 

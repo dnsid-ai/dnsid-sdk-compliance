@@ -761,6 +761,7 @@ TYPE TrustedC2spCheckpoint
   treeSize: integer
   rootHash: bytes
   witnessTime: timestamp
+  discoveryScope?: string           // present only for advertised-log trust
 END
 
 INTERFACE TrustedC2spCheckpointStore
@@ -856,12 +857,28 @@ policy it accepts:
   from another log in the same policy does not.
 - For a `public` reference, that log key MUST be an Ed25519 log key (`0x01`),
   and a policy whose quorum is `none` is rejected.
+- Log and witness public keys MUST NOT overlap, even when encoded with different
+  signed-note key types or names. Bundle keys are also separate from both roles.
 - The URL on a `log` line is not used. The reader fetches only from the bound
   log prefix.
 
-Checks that depend on the bound reference run when the reader is constructed
-or first used, before evidence is accepted. A rejected policy is a
-non-transient invalid-policy error.
+Policy parsing and quorum evaluation MUST have bounded local work, including
+when earlier groups are reused. Each policy permits at most 4,096 non-comment
+directives and 4,096 group-member references in total. Every group permits at
+most 32 nested groups and at most 4,096 nodes in its fully expanded expression,
+counting each repeated reference separately and each group or witness as one
+node. Check these bounds while constructing groups, before recursive counting
+or evaluation; count with checked or saturating arithmetic. These are verifier
+resource limits, not changes to C2SP policy syntax. They apply to configured and
+discovered policies. Parsing and evaluation share the invocation budget; check
+cancellation before and after bounded local work.
+
+A configured profile supplies its selector, so all its policy checks run at
+construction and failures are `ArgumentError`, before network I/O. A discovered
+profile is checked when fetched and failures are permanent verification errors.
+Only a standalone policy whose reference is not yet known may defer
+reference-dependent checks until reader construction or first use, before
+accepting evidence.
 
 Append-only consistency state is scoped by checkpoint origin. After checkpoint
 signature and witness-policy verification, a reader loads the previously
@@ -967,9 +984,9 @@ capability; built-in standard-resource readers MUST NOT use this fallback.
 ### Trusted Checkpoint Store Contract
 
 Verification MUST check continuity against the exact state that it replaces.
-An exact-state comparison includes origin, tree size, root hash, and witnessed
-time; an absent expected checkpoint matches only an unseen origin. A failed
-comparison MUST NOT write anything. The verifier reloads and checks continuity
+An exact-state comparison includes origin, tree size, root hash, witnessed
+time, and optional `discoveryScope`; an absent expected checkpoint matches only
+an unseen origin. A failed comparison MUST NOT write anything. The verifier reloads and checks continuity
 against the winning state before another attempt. A lock/transaction-based
 binding instead performs the check and advancement under the same lock or
 transaction. Two conflicting extensions MUST NOT both succeed against the same
@@ -982,6 +999,24 @@ Encoded fields MUST be validated without permissive decoding or numeric
 rounding. Invalid caller input is an argument error; invalid persisted state is
 `CHECKPOINT_STORE_ERROR`. Returned checkpoints and diagnostic roots MUST be
 immutable or defensively copied so callers cannot change stored trust.
+
+For advertised-log trust, `discoveryScope` records the exact canonical scope.
+Together with the origin and mandatory HTTPS scheme, it identifies the full
+selector. Independently pinned readers leave it absent. The reader MUST reject
+an existing record whose scope marker differs, including present versus absent,
+before using that record for continuity. A store MUST preserve the marker and
+include it in atomic comparisons. Once installed, it MUST NOT change or remove
+it during checkpoint advancement or re-baselining. This also prevents conflicting
+selectors in concurrent registries sharing a store.
+
+Discovery admission and the first checkpoint write MUST be atomic. The default
+store permits 4,096 discovery origins per trust namespace; custom stores MUST
+provide a documented finite admission limit. Existing origins continue to work
+at capacity; new origins fail with `CHECKPOINT_STORE_ERROR` without evicting
+records. A profile fetch or failed verification that installs no checkpoint
+MUST NOT consume a retained-origin slot. Temporary reservations, if used, MUST
+be bounded and released on failure. The default store needs no separate
+selector cache.
 
 Cancellation and lock waiting share the invocation's remaining verification
 budget. An abort observed before the irreversible publication operation MUST
@@ -1004,7 +1039,14 @@ Built-in durable adapters are optional. Any supplied durable adapter MUST meet
 the store contract across every thread and process sharing its namespace, and
 MUST acknowledge success only after a durable commit. A crash during replacement
 must leave either the previous complete checkpoint or the replacement, never a
-partial record. Bindings document supported storage/locking assumptions,
+partial record, including its `discoveryScope`. Reopening MUST retain selector
+ownership and admission accounting. Existing records without this marker MUST
+NOT be adopted by discovery or treated as unseen origins. An older discovery
+store requires an explicit, fenced adapter migration that establishes each
+original scope from independently retained configuration, preserves every
+checkpoint tuple, and commits metadata durably. Missing provenance fails closed;
+verification never guesses the scope or initializes replacement storage.
+Bindings document supported storage/locking assumptions,
 contention bounds, initialization, backup, and recovery procedures; no common
 file format, database engine, or SDK dependency is required.
 
@@ -1259,7 +1301,10 @@ Discovery is read-only and has this sequence:
    shared checkpoint store. Do not implement proof or lifecycle verification
    a second time. An empty bundle-key list selects the bounded scanner;
    `requireStreamBundle` with such a discovered profile fails before accepting
-   evidence. Public-scope policy requirements remain unchanged.
+   evidence. Public-scope policy requirements remain unchanged. In `testnet`
+   and `private-*`, enabling discovery accepts `quorum none` as the explicit
+   local trust decision; it does not supply a verifiable timestamp. Checks
+   requiring such a timestamp still fail closed.
 
 Fetch one profile snapshot per selector for each uncached verification
 operation and keep it immutable through all checks in that operation. Migration
@@ -1286,10 +1331,17 @@ only through the same HTTPS and profile checks and never reset retained
 checkpoint state. Rollback, fork, invalid consistency, and store failures remain
 fatal. Use independently supplied profiles when endpoint-controlled key updates
 are unacceptable. Discovery registries MUST NOT share checkpoint storage with
-pinned or managed registries for the same origin. The catalog's origin-collision
-rule also applies to discovered selectors; a conflicting selector fails closed
-before checkpoint state is used. Any retained selector bindings need a finite
-limit; reaching it fails without evicting continuity state.
+pinned or managed registries for the same origin. Selector ownership is part of
+[checkpoint storage](#trusted-checkpoint-store-contract), not a process-local
+map installed on profile retrieval. A conflicting selector fails closed before
+checkpoint state is used, including after reopening storage.
+
+Successful verification of many distinct origins can still exhaust finite
+storage. Applications SHOULD constrain or rate-limit verification targets.
+Capacity recovery requires increasing the store's documented bound or an
+explicit storage migration that preserves all checkpoints and scope markers;
+restarting or deleting retained trust is not recovery. Neither profile refresh
+nor admission failure changes existing ownership or checkpoints.
 
 ## Verification Convenience Factory
 
@@ -1444,10 +1496,10 @@ remote endpoint may be transient.
 
 A supplied resource fetcher is trusted caller infrastructure, but it MUST expose
 a bounded fetch operation and explicitly report the guarantees above. The
-factory validates those guarantees before accepting it for `policyUrl` or a
-`public` log and rejects insufficient capabilities as early as the language's
-factory model permits. It also checks the returned byte length defensively;
-that check does not replace bounding during the read. A testnet fetcher may
+factory validates those guarantees at construction for `policyUrl`, a `public`
+log, and discovery in every scope, before network I/O. Discovery cannot defer
+this check until the record supplies its scope. It also checks the returned byte
+length defensively; that check does not replace bounding during the read. A testnet fetcher may
 implement an explicit hostname-scoped private or loopback allowlist, with the
 same semantics as `privateAddressHosts`, while still validating every
 resolution and connecting to the validated address. Transports
@@ -1467,9 +1519,10 @@ maximum bundle response is exactly:
 ```
 
 A caller may choose a lower `maxEntryBundleBytes` to reject unusually large
-logs, but MUST NOT configure a different entries-per-bundle value. All supplied
-limits are positive integers. `maxTotalEntryBytes` independently limits the
-aggregate scan, so accepting a tree size does not promise acceptance of every
+logs, but MUST NOT configure a value above 16,777,472 bytes or a different
+entries-per-bundle value. Reject invalid limits at construction, including in
+lazy discovery mode, before network I/O. All supplied limits are positive
+integers. `maxTotalEntryBytes` independently limits the aggregate scan, so accepting a tree size does not promise acceptance of every
 possible tree of that size.
 
 `allowedClockSkew` defaults to zero and MUST be non-negative.
@@ -1545,6 +1598,15 @@ verification registry and registers one outer exact-dispatch factory. It reuses
 the selected registry's bound reader rather than implementing verification a
 second time. One supplied or default resource fetcher and one checkpoint store
 are shared across all entries.
+
+The factory MUST install migration routing through the returned outer registry.
+For each predecessor, select its exact catalog entry or its normally registered
+method reader and verify history through the signed cutoff. Unknown selectors
+fail closed without discovery fallback. This routing also applies to managed
+catalogs with caller additions and to the standalone-policy factory; the latter
+uses its configured policy rather than selecting new roots. Source readers must
+support exact-cutoff reconstruction. Retain the existing authority, ACTIVE-state,
+cycle, depth, cumulative history, response-size, and invocation-budget checks.
 
 The origin-collision check covers one catalog only. A checkpoint store keys
 state by origin, so registries that share a store MUST NOT trust the same

@@ -200,8 +200,11 @@ Unknown versions or members, duplicate JSON members, malformed policy or keys,
 origin mismatch, duplicate bundle keys or key IDs, and overlap between bundle,
 checkpoint-log, or witness public-key roles MUST fail closed. The policy's log
 key name MUST equal the checkpoint origin derived from `log_prefix`. A bundle
-key ID MUST select exactly one key. Existing public-scope log-signature and
-witness-quorum requirements still apply.
+key ID MUST select exactly one key. Log and witness roles MUST also use distinct
+public keys, regardless of note-key encoding or name. Policy parsing and quorum
+evaluation MUST enforce finite local-work limits before expanding reused or
+nested groups; bounding response bytes alone is insufficient. Existing
+public-scope log-signature and witness-quorum requirements still apply.
 
 Discovery MUST require HTTPS with certificate validation, exact `200 OK`, no
 redirects, validated destination addresses, bounded reads, and a finite shared
@@ -221,7 +224,12 @@ reads require the same checks and normal recursion and resource limits.
 This mode delegates current trust-root selection to the HTTPS endpoint. It does
 not pin roots on first use: each uncached verification obtains a new profile
 snapshot and uses it consistently throughout that operation. Changes MUST NOT
-reset retained checkpoint state. DNSSEC requirements remain local verifier
+reset retained checkpoint state. Retained checkpoint state MUST identify its
+exact discovery scope, with atomic first admission and durable ownership when
+checkpoint storage is durable. A conflicting scope, or an existing checkpoint
+whose discovery ownership cannot be established, MUST fail closed without
+adopting or resetting it. Failed reads that install no checkpoint MUST NOT
+consume permanent selector capacity. DNSSEC requirements remain local verifier
 policy. The mode does not establish independent witness operation, external
 approval of the accountable entity, or application authorization, and MUST NOT
 be represented as independently anchored public transparency assurance. An
