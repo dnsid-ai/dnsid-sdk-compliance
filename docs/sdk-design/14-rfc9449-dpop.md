@@ -135,20 +135,29 @@ Names are language-neutral draft names, not settled exports.
 
 | Operation | Inputs | Result |
 |---|---|---|
-| `CreateDPoPProof` | Request method and absolute URI, selected key provider, optional server nonce; exact access token for resource access. | Compact DPoP JWT. |
-| `VerifyDPoPProof` | Request with original header multiplicity, trusted absolute target URI, explicit token-endpoint or protected-resource purpose, local time/algorithm policy, nonce and replay dependencies; validated token evidence for resource access. | Verified proof key, SHA-256 thumbprint, and checked proof claims. |
+| `CreateDPoPProof` | Explicit token-endpoint or protected-resource purpose, request method and absolute URI, selected key provider, optional server nonce; exact access token for resource access. | Compact DPoP JWT. |
+| `VerifyDPoPProof` | Request with original header multiplicity, trusted absolute target URI, explicit token-endpoint or protected-resource purpose, local time/algorithm policy, nonce and replay dependencies; validated token evidence or a caller-supplied token validator for resource access. | Verified proof key, SHA-256 thumbprint, and checked proof claims. |
+
+Creation rejects a missing or empty access token for protected-resource use and
+any access-token argument for token-endpoint use. Never infer the purpose from
+the presence of a token.
 
 A verified proof result is not a `VerifiedDomain`, verified access token, or
 authorization decision. The resource-access purpose must reject missing token
 validation evidence; it must not silently run token-endpoint checks instead.
 
-For resource access, the caller must supply trusted token-validation evidence
-bound to the exact token presented in this request. That evidence includes its
+For resource access, require trusted validation evidence for the exact token
+extracted from `Authorization`. That evidence includes its
 DPoP binding, validity, and authorization context. It comes from issuer signature
 verification or authenticated introspection, not a decoded unverified JWT or an
 untrusted request field. The final API must make this trust boundary explicit.
 
 ## Proof verification
+
+For protected-resource requests, require exactly one `Authorization` field
+containing one credential matching `"DPoP" 1*SP token68` (RFC 9449 section 7.1).
+Match the scheme case-insensitively. Reject duplicate or combined credentials.
+Use the unchanged `token68` bytes for both `ath` and token validation.
 
 Apply RFC 9449 section 4.3 with DPoP-specific rules:
 
@@ -170,11 +179,13 @@ Apply RFC 9449 section 4.3 with DPoP-specific rules:
 6. Require freshness within the configured finite age/skew window. This draft
    proposes checking `iat`; a server-timestamped nonce alternative would need
    an explicit policy. Do not depend on an `exp` claim for proof freshness.
-7. Validate the nonce when server policy requires it. A missing, invalid, or
-   stale required nonce rejects; it must not disable nonce enforcement.
-8. For resource access, verify `ath` against the exact presented token and
-   compare the proof key's RFC 7638 SHA-256 thumbprint with authenticated
-   `cnf.jkt`. Both checks are required. Independently require the token's issuer,
+7. The server decides whether to issue a nonce. Once it supplies one to the
+   client, reject proofs with a missing, invalid, or stale nonce (RFC 9449
+   sections 4.3 and 11.3).
+8. For resource access, verify `ath` before invoking any caller-supplied token
+   validator. This avoids introspection for proofs that fail local checks.
+   Require validation evidence and compare the proof key's RFC 7638 SHA-256
+   thumbprint with authenticated `cnf.jkt`. Independently require the token's issuer,
    audience, expiry, active state where applicable, and application permissions.
 9. Apply the replay policy atomically before returning. Recheck proof, token,
    and nonce validity after dependencies complete so slow verification cannot
@@ -194,6 +205,12 @@ At the token endpoint, attach the proof independently of grant and client
 credentials. Preserve existing client authentication. An invalid proof uses
 `invalid_dpop_proof`; nonce challenges use the behavior below. A successful
 DPoP-bound token response uses `token_type=DPoP` (section 5).
+
+When a public client presents a valid DPoP proof, the authorization server must
+bind any refresh token it issues to the verified proof key. On each redemption,
+the server must require a valid proof and match its key to the stored binding
+before issuing tokens (RFC 9449 section 5). The OAuth integration owns this
+check; token-endpoint proof verification alone cannot establish the binding.
 
 At a protected resource, send exactly one `Authorization: DPoP <access-token>`
 field and one `DPoP` proof field. An attachment helper must reject existing
@@ -293,9 +310,13 @@ also cover:
 - Method case, URI normalization, query/fragment exclusion, reserved escapes,
   and trusted-proxy URI reconstruction.
 - Invalid signatures, stale/future proofs, zero skew, and expiry during work.
+- Missing or unexpected access-token arguments for the selected purpose;
+  mixed-case DPoP schemes; duplicate, combined, or malformed credentials.
+- No validator call for malformed, expired, or `ath`-mismatched proofs.
+- Public-client refresh with the original key, a different key, or no proof.
 - Correct `ath` with wrong `cnf.jkt`, correct key binding with wrong `ath`,
   unverified token claims, and expired/inactive/wrong-audience access tokens.
-- Missing or changed server nonces, successful-response nonce updates,
+- Nonce omission after issuance, invalid nonces, successful-response nonce updates,
   cross-server isolation, repeated nonce with fresh `jti`, replay races, and
   replay-store failure.
 - Token-endpoint and resource-server error/challenge differences, header
