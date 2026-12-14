@@ -1356,6 +1356,7 @@ checkpoint state is used, including after reopening storage.
 Enabling `discovery: true` explicitly authorizes automatic admission of previously
 unseen logs using endpoint-selected roots, subject to verification and the finite
 store limit. It does not require `trustedEntities` or prior direct-reader approval.
+Readers and managers MUST follow the [discovery admission scope contract](06-log-bindings.md#discovery-admission-scope).
 The ordinary `IdentityManager` flow MUST stage the first checkpoint for every
 unseen discovery origin until all mandatory protocol, status, current-peer, and
 freshness checks pass. If `trustedEntities` is configured, it MUST also accept the

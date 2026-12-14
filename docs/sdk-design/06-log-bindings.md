@@ -387,6 +387,33 @@ query surface, trust policy, and method-owned metadata. The shared interfaces do
 not imply JSON: for example, a COSE-based binding can use COSE byte strings and
 receipts while still satisfying `Log` and `LogReader`.
 
+### Discovery admission scope
+
+For [advertised-log trust](11-c2sp-tlog-binding.md#discovery-admission),
+`NewReader` binds a reference. It does not grant permission to write a first
+checkpoint. The following contract is internal; it requires no new public
+registry or reader methods.
+
+1. The manager opens one admission scope per verification invocation and passes
+   it through all reader calls, including preloads and migration reads. Each
+   discovery reader registers its pending checkpoints with that scope. Nested
+   readers cannot commit it.
+2. A registry can signal that discovery requires isolated acquisition. If an
+   injected or composed registry returns a discovery reader during shared work,
+   the reader MUST signal the manager to retry in isolation before reading
+   discovery evidence. Bindings may instead isolate acquisition from the start.
+   If the scope cannot be propagated, fail closed; never treat manager work as
+   a direct call.
+3. The manager checks the scope for pending admissions before sharing or caching
+   evidence. After [verification and acceptance](01-core-identity-manager.md#counterparty-acceptance),
+   it checks every candidate, then commits the scope before returning or caching
+   success. On failure or cancellation, discard all uncommitted candidates.
+   Close the scope on every exit.
+4. Outside manager verification, each direct verification call owns a fresh
+   scope and commits only after the requested operation and its migration chain
+   succeed. Preloading alone never commits. A retained reader cannot reuse a
+   closed scope or its profile snapshots.
+
 ### Method-owned metadata
 
 `LogEvent` represents DNSid lifecycle semantics only. Log-method mechanics such as

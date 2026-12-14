@@ -74,7 +74,9 @@ END
 more than one fails with `ArgumentError`. The one permitted combination is
 `managed: true` with `profiles`, which adds caller profiles to the managed
 catalog. `discovery: true` is a separate variant and MUST NOT be combined with
-any other trust member. `discovery: false`, `managed: false`, and an empty
+any other trust member. Check deployment-file member presence before applying
+native defaults. A present but blank `policyUrl` is invalid, not omitted.
+`discovery: false`, `managed: false`, and an empty
 `profiles` list are rejected with `ArgumentError`; omit the field instead.
 When the caller supplies `deps.logRegistry`, `logTrust` is not inspected. `logTrust` is atomic under
 merge: a later source that sets any variant replaces the whole section.
@@ -278,16 +280,32 @@ not core identity construction or counterparty policy.
 | `foundry` | `FoundryConfig`, a plain data type owned by this loader; the loader checks members and types, and the [Foundry module](13-known-foundry.md#configuration-and-trust) validates and resolves values. |
 | `keySource` | `KeySource`; availability and provider settings validated by the selected factory. |
 
-To trust any authenticated record's supported HTTPS C2SP log rather than a
-preconfigured catalog, select the separate opt-in variant:
+Discovery trusts the advertised HTTPS endpoint to select current log, witness,
+and bundle-signing keys. It does not establish independent witness operation.
+Use a managed or pinned catalog if you need independent roots.
+
+To accept only a specified counterparty while allowing its choice of log:
+
+```json
+{
+  "dnsid": {
+    "verification": { "trustedEntities": [{ "governanceId": "partner.example" }] }
+  },
+  "logTrust": { "discovery": true }
+}
+```
+
+To allow any counterparty that passes mandatory verification:
 
 ```json
 { "logTrust": { "discovery": true } }
 ```
 
-This delegates current log, witness, and bundle-signer roots to the advertised
-HTTPS endpoint. It does not independently approve the entity or establish
-independent public transparency. See [Advertised-Log Trust](11-c2sp-tlog-binding.md#advertised-log-trust).
+Omitting `trustedEntities` removes the entity restriction. An empty list rejects
+all counterparties. Each accepted counterparty can consume finite checkpoint
+capacity by introducing new logs. In both configurations, private-host allowances
+permit requests to counterparty-selected paths and ports on matching hosts
+before entity acceptance. See [Advertised-Log Trust](11-c2sp-tlog-binding.md#advertised-log-trust).
 
 For Foundry create, a file can add:
 
@@ -501,7 +519,7 @@ verify` reads; there are no SDK-local aliases.
 | Discovery manager encounters an unseen origin with `trustedEntities` absent | Admit after all mandatory checks pass, subject to the finite store limit; no entity acceptance decision or prior direct-reader approval is required. |
 | Discovery manager encounters an unseen origin and configured `trustedEntities` accepts the verified entity | Admit only after all mandatory checks pass, including for verified migration predecessors. |
 | Discovery manager encounters an unseen origin and configured `trustedEntities` rejects the entity or is `[]` | `CounterpartyNotAccepted`; no new-origin slot, checkpoint, or reusable provisional evidence. |
-| `logTrust.discovery: false`, or discovery combined with any other trust member | `ArgumentError` before network I/O. |
+| `logTrust.discovery: false`, or discovery combined with any other trust member (including `policyUrl: ""`) | `ArgumentError` before network I/O. |
 | File `logTrust.discovery: true`, environment `DNSID_LOG_TRUST_PROFILE_FILE` | Result is the environment profile only; the atomic section replacement disables discovery. |
 | Discovery selected with custom DNS, CA bundle, or private hosts | Profile and log reads use those transport settings, even for counterparty-selected paths and ports on allowed private hosts; HTTP prefixes, redirects, and disallowed addresses remain rejected. |
 | `DNSID_LOG_POLICY_FILE` and `DNSID_LOG_POLICY_URL` both set | Construction fails with `ArgumentError`; the loader does not pick one. |

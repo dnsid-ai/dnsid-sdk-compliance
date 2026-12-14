@@ -407,6 +407,9 @@ observe actual requests, errors, and checkpoint-store mutations.
 | Accepted and denied invocations share resource work, or cancellation occurs before publication | No shared admission authority; denied or cancelled work cannot publish its candidates or cache provisional evidence. |
 | Failure or concurrent-state conflict occurs after authorized multi-origin publication starts | Return failure and discard uncommitted candidates; preserve and reconcile any already committed checkpoints. No cross-origin rollback or trust reset. |
 | Deliberate direct-reader operation uses a new target and signed migration predecessors | Selection approves the target and fully verified predecessors only after the requested operation succeeds. Internal manager reader construction or an unverified predecessor reference does not grant approval. |
+| Injected or composed registry supplies discovery during concurrent manager verification | Isolate acquisition before reading discovery evidence or retry privately. A missing scope cannot turn manager verification into direct approval. |
+| Preload only, then call `VerifyLogEvidence` and `LoadDomainLog` on a retained discovery identity | Preload alone admits nothing. Each later call fetches fresh profiles and commits new origins only on its own success. |
+| Confirm publication for the configured local identity with `trustedEntities: []` | Fresh protocol-only confirmation can admit the verified chain. Ordinary `VerifyDomain` on the same identity still rejects it. |
 | Operator recovers exhausted discovery capacity | Increase the documented limit or perform a fenced larger-store migration preserving all checkpoints, scope markers, and admission accounting; no automatic expiry, eviction, or trust reset. |
 
 ## C2SP checkpoint continuity and storage

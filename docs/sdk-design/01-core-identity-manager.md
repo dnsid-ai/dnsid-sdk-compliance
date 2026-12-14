@@ -233,6 +233,10 @@ new decision invoke verification again. This also applies when a workflow calls
 that public API. Control-plane publication confirmation instead uses the internal
 protocol-only path described in
 [registry-managed publication](05-transport-and-registry.md#awaitregistrymanagedpublicationregistryclient-registryclient---publishedrecord).
+For the configured local identity, this path may admit new discovery origins
+without applying counterparty acceptance or application-peer checks. It still
+requires fresh publication verification and the same staged checkpoint and
+migration checks.
 It does not approve a counterparty or modify the configured policy.
 
 SDK validation MUST cover:
@@ -825,7 +829,8 @@ The pseudocode shows the required ordering for each return path, not a required
 internal code layout. Both acceptance and the final freshness check MUST run
 before every successful return; neither may be skipped when the other fails.
 `HasPendingDiscoveryAdmission` and `CommitDiscoveryAdmission` are also internal
-coordination, not required public APIs. The manager discards uncommitted
+coordination over the [invocation scope](06-log-bindings.md#discovery-admission-scope),
+not required public APIs. The manager discards uncommitted
 candidates on any failure. Commit requires explicit discovery configuration and
 all mandatory checks, plus acceptance of the current verified entity and its pins
 if `trustedEntities` is configured. It covers every new origin in the verified
@@ -917,6 +922,14 @@ SDK validation must cover both completion orders where applicable:
 | Caller cancels or deadline expires while waiting for status after an HTTP refusal or transient identity failure | Return cancellation/deadline failure within the invocation budget; no stale success. |
 
 ---
+
+#### Discovery after domain verification
+
+For discovery, each `VerifyLogEvidence` or `LoadDomainLog` call on a returned
+`VerifiedDomain` is a new direct verification operation. Reuse the bound
+reference, but fetch fresh profiles and stage any new origins in a new
+[admission scope](06-log-bindings.md#discovery-admission-scope). These calls
+do not refresh the manager's counterparty acceptance decision.
 
 #### `VerifyLogEvidence(vd: VerifiedDomain, at?: timestamp) -> LoggedStateEvidence`
 

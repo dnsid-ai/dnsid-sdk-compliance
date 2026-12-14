@@ -180,8 +180,9 @@ A verifier MAY explicitly delegate log trust to the HTTPS endpoint selected by
 an authenticated DNSid record's `lr`. This is a local verifier trust decision,
 never a default or a decision requested by the record. It MUST NOT be used as
 fallback after unknown catalog selection or failure of independently configured
-trust. The verifier MUST authenticate the record signature before discovery;
-a direct log-reader caller instead explicitly selects the reference to verify.
+trust. When a record supplies the reference, the verifier MUST authenticate
+its signature before discovery. Local policy MAY instead explicitly select
+a reference independently of a record.
 
 The log publishes a version 1 trust profile at exactly
 `{log-prefix}/dnsid-trust-profile`. Append the literal resource path without
@@ -232,11 +233,9 @@ checkpoint storage is durable. A conflicting scope, or an existing checkpoint
 whose discovery ownership cannot be established, MUST fail closed without
 adopting or resetting it. Explicit local opt-in to advertised-log trust authorizes
 admission of previously unseen logs, subject to mandatory verification and finite
-storage limits. In an identity-manager flow, defer all new-origin writes until
-mandatory verification and any configured counterparty acceptance succeed.
-A counterparty allowlist is optional; its absence MUST NOT prevent admission,
-while an empty configured list denies all. A deliberate direct-reader selection
-instead approves its target and fully verified signed migration predecessors.
+storage limits. The verifier MUST defer new-origin writes, including those for
+migration predecessors, until the requested verification and all applicable
+local acceptance checks succeed.
 Protocol failure before publication, acceptance denial, and mere reference
 retrieval MUST NOT consume permanent selector capacity. Provisional
 evidence MUST NOT become reusable verified evidence before checkpoint publication.
@@ -249,6 +248,8 @@ authorization, and MUST NOT be represented as independently anchored public
 transparency assurance. An
 endpoint compromise can replace roots or completeness signers. Verifiers that
 need independently accepted roots MUST use Section 4's out-of-band trust paths.
+
+For SDK-specific admission rules, see [Discovery Admission](../sdk-design/11-c2sp-tlog-binding.md#discovery-admission).
 
 ## 5. Log Entry Model
 
