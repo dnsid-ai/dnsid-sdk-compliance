@@ -26,7 +26,7 @@ never falls back to sandbox registration.
 
 | Owner | Responsibility |
 |---|---|
-| SDK (E5) | Provider wiring, durable recovery state, registry/proof/issuance adapters, bounded retries, typed errors, public readiness checks, CLI. |
+| SDK (E5) | Provider wiring, durable recovery state, registry and issuance adapters, bounded retries, typed errors, public readiness checks, CLI. |
 | Operator | Supplies the operational key, created before `Create` runs. Supplies credentials and configuration. |
 | Server (E2) | Authentication, authorization, quotas, name ownership, domain allocation, durable workflow recovery. |
 | E6 | Key providers, provisioning, and key convergence across replicas. |
@@ -73,7 +73,7 @@ creates or reopens one server identity, and durably records its ID and domain. I
 does not wait for protocol `ACTIVE`. If the server accepted the operation but no
 domain is known yet, `Create` returns a resumable error with the known facts.
 
-`Active` completes the required proof and issuance, then waits for the public checks
+`Active` completes or recovers bilateral ISSUANCE, then waits for the public checks
 in [Durable Setup](#durable-setup). Each call makes a new public observation. Registry
 `READY`, `VERIFIED`, or workflow completion alone does not satisfy `Active`. `state`
 holds only a real public observation, never a value mapped from `registryStatus`.
@@ -200,21 +200,16 @@ the next mutation. Each call uses one finite deadline.
 3. Creation is unresolved until both the ID and the domain are saved. If it is
    unresolved, derive `registrationKey`, rebuild the identical
    request, and call `RegisterLiveAgent` with `registrationKey` as the
-   `Idempotency-Key` header. Validate `requestId` and any challenge
-   against the sent request. Take the domain from the validated challenge, or from
-   the response `domain` field on a challenge-free replay
-   ([05](05-transport-and-registry.md#live-provisioning-types)). Persist ID, domain,
-   and proof facts. If no domain is known, persist the ID and status and return the
-   resumable error; the next call replays the same request. Once the ID and domain
-   are saved, use authenticated reads, not another create.
-4. If the server requires a proof challenge, use `SubmitLiveProof` and
-   `ReissueLiveProof` with the saved `requestId`. Persist the exact challenge and
-   signature before submission. Sign the decoded `challengeMessage` bytes unchanged.
-   Reissue only after the challenge expires, on the same operation and key. If a
-   submitted proof's outcome is unknown and the registry still waits for proof
-   after expiry, request a reissue: the server refuses a used challenge (HTTP 409),
-   and the SDK then waits for the registry status. A successful reissue replaces
-   the saved challenge and signature.
+   `Idempotency-Key` header. Validate the response binding and identity as
+   specified in [05](05-transport-and-registry.md#live-provisioning-types).
+   Persist the ID, domain, local `registrationKey` as `requestId`, and status.
+   If the domain is absent on 201/202,
+   persist the known facts and return a resumable error. Replay the identical
+   request on the next call. Once the ID and domain are saved, use authenticated
+   reads instead of another create.
+4. Read authenticated registry status for the saved domain. Check that the
+   returned identity matches the saved ID. Ignore any registration challenge.
+   Never sign, submit, or reissue a nonce.
 5. Wait for `VERIFIED` or `READY`, or a customer-action or error result. Read the
    publication configuration and entity key from `ekUrl`. Apply
    [Registry States](#registry-states).
@@ -245,8 +240,10 @@ issuanceKey = base64url-no-pad(SHA-256(JCS([
 ])))
 ```
 
-The Live `request_id` equals `registrationKey`; the server's internal operation ID
-can differ. When saved state exists, keep its initial key binding through retries,
+When present, the Live response `request_id` must equal `registrationKey`.
+On HTTP 200 convergence, keep the local key for recovery even if the server
+returns no request ID. It does not identify the original creation operation.
+When saved state exists, keep its initial key binding through retries,
 credential changes, and rotation. Without saved state, use the provider's current
 key. Freeze creation input while the outcome is unknown.
 
@@ -254,7 +251,7 @@ Replicas that use the same key and name converge on one server identity. They al
 converge on one ISSUANCE through [Issuance Recovery](#issuance-recovery). A replica
 with a different key receives `KEY_MISMATCH` and the known facts; the SDK does not
 pick, copy, or adopt keys. A replica without saved state relies on the server
-returning the identity on replay (SR-5).
+returning the identity on replay or named convergence (SR-5).
 
 The SDK does not decide name reuse, replacement, or cleanup. It relies on the server
 assumptions in the
@@ -325,8 +322,8 @@ wait helpers stay unchanged.
 
 | Registry state | Handle behavior |
 |---|---|
-| `PENDING`, `PROVISIONING`, `VERIFICATION` | Complete required proof or wait. |
-| `VERIFIED`, `READY` | Continue issuance and public checks. Not proof of `ACTIVE`. |
+| `PENDING`, `PROVISIONING`, `VERIFICATION` | Wait. Publication configuration alone does not allow ISSUANCE. |
+| `VERIFIED`, `READY` | At `VERIFIED`, continue ISSUANCE. At `READY`, verify or recover it. Neither establishes public `ACTIVE`. |
 | `ERROR` | Return a workflow error with known facts. Resume only through an agreed server recovery path. |
 | `REJECTED`, `CANCELLED` | Return a typed workflow outcome. The name stays owned. |
 | `REVOKED`, `RETIRED` | Terminal. Pause signing, stop waiting, keep history. |
@@ -377,7 +374,7 @@ base64url; timestamps are RFC 3339 UTC.
 
 | Member | Value |
 |---|---|
-| `schemaVersion`, `phase` | `1`; `creation-pending`, `identity-known`, `proof-pending`, `issuance-accepted`, or `complete`. |
+| `schemaVersion`, `phase` | `1`; `creation-pending`, `identity-known`, `issuance-accepted`, or `complete`. |
 | `registryUrl`, `organizationId`, `name` | Operation key. |
 | `registryApi` | `v1`. Absent in records written before `v2` support; read as `v1`. Another value is rejected. |
 | `governanceId`, `logTrust` | Resolved expected bindings, using 12's names. |
@@ -386,7 +383,7 @@ base64url; timestamps are RFC 3339 UTC.
 | `creationInput` | Frozen Live request fields (05 wire names). |
 | `identityId`, `domain`, `requestId` | Creation facts. |
 | `registryStatus`, `signingPaused` | Last observed registry status; `true` after an observed terminal state or key-binding mismatch. |
-| `proof` | Exact challenge, signature request, and latest outcome. |
+| `proof` | Obsolete. Never write this member or use it to resume registration. |
 | `publicationConfig`, `oidcIssuerUrl`, `entityPublicKey` | Publication snapshot, issuer, and entity public JWK. |
 | `issuance` | Prepared and completed bytes, `entryHash`, submission state (per 11), log reference and index, acceptance facts. |
 
@@ -394,11 +391,14 @@ The outer `registryUrl` is required. Older nested `issuance` records may inherit
 it when their URL is absent; a missing nested `registryApi` means `v1`. Reject
 conflicting bindings.
 
-`proof-pending` lasts until the proof outcome is saved. `identity-known` covers a
-saved ID and domain with no unsettled proof, including ISSUANCE preparation and
-submission; the `issuance` member records that progress. Each phase requires the
-members needed to resume it. Drop proof and issuance bytes
-only after their outcome is durably known. Documents never contain private keys or
+When reading an older schema-1 document in `proof-pending`, validate its
+identity and operation bindings, discard the saved proof, and resume at
+`identity-known` without a proof call. Never create a replacement.
+
+`identity-known` covers a saved ID and domain through ISSUANCE preparation
+and submission. The `issuance` member records that progress. Each phase requires
+the members needed to resume it. Retain issuance bytes until the outcome is
+durably known. Documents never contain private keys or
 credentials; the destination reopens the same provider key or a verified successor.
 
 ## Retry, Deadlines, and Errors
@@ -474,7 +474,7 @@ the cross-SDK daily workflow. Server persistence proof stays in
 | Same-key replicas, with and without saved state | One identity, one ISSUANCE. |
 | Different-key replicas | One wins; others get `KEY_MISMATCH` with known facts. |
 | Caller exits after `Create` | Signing paused; next call resumes. |
-| Proof expiry, lost responses, replay-cache expiry | Same operation; no new domain or key. |
+| Saved `proof-pending` operation, lost responses, replay-cache expiry | Resume the same identity without a nonce call, new domain, or key. |
 | `ERROR`, `REJECTED`, `CANCELLED`, terminal, unknown states | Correct typed outcome; no name release or replacement. |
 | Competing valid countersignatures; invalid then valid local countersignature | Losing bytes rejected; winner recovered; an invalid local signature is never persisted or submitted, and the next attempt countersigns the same prepared bytes. |
 | Interruption at each phase | Same-bytes recovery; no recreation. |

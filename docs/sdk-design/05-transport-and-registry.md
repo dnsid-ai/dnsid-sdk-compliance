@@ -134,7 +134,7 @@ generation; Foundry and other modules use this same error type.
 | `RevokeAgent` | `POST /api/v1/agent/{domain}/revoke` | `POST /v2/agent/{domain}/revoke?stream_id={id}` |
 | `RetireAgent` | `POST /api/v1/agent/{domain}/retire` | `POST /v2/agent/{domain}/retire?stream_id={id}` |
 | `CancelAgent` | `POST /api/v1/agent/{domain}/cancel` | `POST /v2/agent/{domain}/cancel?stream_id={id}` |
-| Canonical record, signature publication, Live/proof, onboarding, verification | Routes below | Unsupported |
+| Canonical record, signature publication, Live registration, onboarding, verification | Routes below | Unsupported |
 
 `v2` rules that differ from `v1`:
 
@@ -334,15 +334,28 @@ FUNCTION AwaitRegistryManagedPublication(registryClient: RegistryClient) -> Publ
 END
 ```
 
-The current product API uses registry-managed publication for managed draft 01
-identities: the registry holds the entity signer and publishes automatically
-after accepted lifecycle issuance. For self-managed identities, `/record`
+For managed draft 01 identities, the registry holds the entity signer. The
+order of publication and ISSUANCE depends on the management API:
+
+| API | When to countersign ISSUANCE | Publication and readiness |
+|---|---|---|
+| Hosted `v1` Live | Poll authenticated status until `VERIFIED`. If already `READY`, recover the accepted entry instead of issuing again. | The workflow enters `VERIFIED` before publishing. Neither `dns_published` nor the presence of `publication_config` authorizes submission. |
+| Open `v2` | Countersign the prepared entry while the registration is `PROVISIONING`. | DNS publication follows submission. Waiting for `dns=published` before submitting would block activation. |
+
+Use `AwaitRegistryManagedPublication` after issuance. A registration response,
+a prepared entry, or a submission receipt alone does not establish public readiness.
+
+For self-managed identities, `/record`
 selects the single current accountable-entity key at the registration's
 [`PublicationConfig.ekUrl`](#publicationconfig), and `/signature` accepts the
 bare draft 01 signature produced by that key. The operational key at `ku`
 remains separate and does not sign the TXT record.
 
 #### Registry Custody and Pins
+
+The agent retains control of its operational private key through its key provider.
+The SDK sends only the public key at registration and never delegates operational
+signing to the registry. This applies to both managed and self-managed identities.
 
 For the Identity Digital Live product, the organization entity key is held in
 registry-managed KMS custody and served under the governance domain through the
@@ -495,42 +508,15 @@ RegistryClient.GetOrganizationOnboarding() -> OrganizationOnboardingResponse
 
 RegistryClient.GetRegistration(domain: string) -> AgentRegistration
   // GET {baseUrl}/api/v1/agent/{domain}/status using an owning-organization
-  // session credential or organization API key. Live responses can contain a
-  // proof nonce. SDKs MUST NOT retry a failed authenticated read anonymously.
+  // session credential or organization API key. SDKs MUST NOT retry a failed
+  // authenticated read anonymously.
   // This management route is distinct from the record's public su endpoint.
 
 RegistryClient.RegisterLiveAgent(input: LiveAgentRegistrationInput,
-                                 idempotencyKey: string) -> LiveProvisioningResponse
-  // POST {baseUrl}/api/v1/agent with tier="live" and managed=true.
-  // Send idempotencyKey as the required Idempotency-Key header. The request
-  // supplies public_key, omits domain, zone_id, governance_domain, and root_domain,
-  // and omits environment or sets it to production.
-  // Only HTTP 202 is decoded as LiveProvisioningResponse,
-  // never AgentRegistration; Live provisioning has not completed at this point.
-  // While status is challenge_pending, domain is parsed from the validated
-  // challenge transcript so it can address the proof routes. Otherwise domain
-  // comes from the response `domain` field when present (see Live Provisioning Types).
-
-RegistryClient.SubmitLiveProof(domain: string, request: LiveProofRequest,
-                               idempotencyKey: string) -> LiveProofResponse
-  // POST {baseUrl}/api/v1/agent/{domain}/proof. request.requestId must equal
-  // idempotencyKey. The signature is unpadded base64url over the exact bytes
-  // obtained by base64url-decoding the latest registration or reissue response's
-  // challengeMessage. The current product adapter accepts only HTTP 202 and
-  // rejects private JWK members before network I/O.
-
-RegistryClient.ReissueLiveProof(domain: string, requestId: string,
-                                publicKeyJwk: Ed25519 JWK,
-                                idempotencyKey: string) -> LiveProofReissueResponse
-  // POST {baseUrl}/api/v1/agent/{domain}/proof/reissue with JSON body
-  // { "request_id": requestId }. requestId must equal idempotencyKey.
-  // publicKeyJwk is the same public key submitted during registration; it is
-  // local validation context and MUST NOT be serialized into the request body.
-  // The SDK rejects invalid or private key material before network I/O and
-  // rejects a replacement transcript unless keyId equals this key's RFC 7638
-  // thumbprint. This operation only replaces an expired, unused proof challenge
-  // and accepts only HTTP 202. Its replacement challengeMessage supersedes every
-  // earlier one.
+                                 idempotencyKey?: string) -> LiveProvisioningResponse
+  // v1 only: POST {baseUrl}/api/v1/agent with tier="live" and managed=true.
+  // Supply public_key, omit domain, zone_id, governance_domain, and root_domain,
+  // and omit environment or set it to production. See Live Provisioning Types.
 
 RegistryClient.CanonicalRecordContent(domain: string, signingKid: string) -> CanonicalRecordContentResponse
   // POST {baseUrl}/api/v1/agent/{domain}/record with JSON body { "signingKid": signingKid }.
@@ -616,7 +602,7 @@ idempotency key of 1 to 200 UTF-8 bytes without leading or trailing whitespace.
 This is the product server's
 [`tlogIdempotencyKey` validation](https://github.com/Identity-Digital/dnsid/blob/4d9c7b6789b29fb47a6266f1c9f8df16590bf776/internal/api/tlog_handlers.go#L864-L875)
 at the v1 baseline cited above, not a DNSid protocol requirement. It does not
-define validation for other keyed routes, such as registration or Live proof.
+define validation for other keyed routes, such as registration.
 Omission, an empty key, or an invalid key raises `ArgumentError` before network
 I/O. `v2` accepts omission and ignores any supplied key without validating it or
 sending it. Bindings without optional arguments MAY use an empty key to represent
@@ -858,102 +844,68 @@ type prevents generic registration fields from creating ambiguous modes.
 
 The client sets `tier="live"` and `managed=true`; callers cannot override them.
 `domain`, `zoneId`, `governanceDomain`, and `rootDomain` are not fields in this
-input. The idempotency key is required transport metadata rather than a JSON field.
-
-Managed Live registration is a separate operation, even though it uses the same
-HTTP route. It requires a public key, an omitted domain and zone, and either an
-omitted environment or `environment="production"`. It also requires an
-`Idempotency-Key` and returns HTTP 202 `LiveProvisioningResponse`, not the HTTP
-201 `AgentRegistration` shape. The returned `requestId` is retained for every
-retry and proof operation. [Known Foundry create](13-known-foundry.md) also
-requires it to equal the caller's Idempotency-Key (server gate SR-5); ordinary
-Live calls do not check this. The server's internal canonical operation ID may
-differ; the SDK does not substitute or derive it. The base64url-decoded `challengeMessage` is the exact byte sequence signed by the registered private key. Parsing it for routing or
-validation MUST NOT change the bytes that are signed.
-
-The server retains a legacy local Live mode selected by `tier="live"` and
-`managed=false`, returning HTTP 201 through a different challenge workflow. It
-is intentionally outside this portable SDK contract. Generic registration
-methods MUST reject `tier="live"` rather than accidentally selecting or parsing
-that legacy mode; a product-specific legacy adapter may expose it separately.
+input. Generic registration methods MUST reject `tier="live"`. Live creation
+and status reads require an owning-organization session or organization API key.
+Reject unsupported algorithms and private JWK members before network I/O,
+including private members nested in a JWKS. Never serialize a private key
+from the source object.
 
 #### Live Provisioning Types
 
-```
-TYPE LiveChallengeTranscript
-  protocol: string  // exactly "dnsid-live-provisioning-pop/v1"
-  orgId: string
-  agentId: string
-  fqdn: string
-  keyId: string
-  nonce: string
-  expiresAt: timestamp
-END
+For hosted `v1`, the caller can omit the `Idempotency-Key` header for a single
+create. Do not automatically retry an unknown outcome without a key.
+[Foundry](13-known-foundry.md#durable-setup) always supplies a key. Reuse the
+same header and complete request on replay. For keyed HTTP 201 and 202,
+require the response `Idempotency-Key` header to match the request exactly.
+Reject a conflicting echo or `request_id` on any keyed response.
+Keep the original request and key for recovery; do not bind the operation to
+an identity from a rejected response.
 
+| Response | Mapping |
+|---|---|
+| HTTP 200 | Named convergence only. A different operation matched an existing Live identity. Read `id`, `domain`, and `status`. No `Idempotency-Key` echo or `request_id` is required. |
+| HTTP 201 | Read `id`, `domain`, and `status`. Headerless creation does not guarantee keyed replay. |
+| HTTP 202 | For a caller-supplied public key, the keyed response uses `agent_id` and `request_id`. Read `domain` from the response. A status of `challenge_pending` does not describe current registry progress. |
+
+For HTTP 200, the registry matches the authenticated organization, exact name,
+current operational public key, and capabilities URL. Require a named request,
+an exact `name` match, and a valid `domain`. Require `public_key` to identify
+one operational key (JWK or single-key JWKS) with the submitted key's RFC 7638
+thumbprint. Reject conflicts with any saved identity ID or domain.
+This response identifies an existing agent; it does not confirm keyed replay.
+
+Reject other success statuses, missing identity IDs or statuses, and conflicting
+IDs. Normalize a supplied domain and reject an invalid one. If the domain is
+not yet assigned, retain the known facts for recovery. Use authenticated status
+for progress once the domain is known.
+
+```
 TYPE LiveProvisioningResponse
-  requestId: string
+  requestId?: string   // absent on named convergence without an echo
   agentId: string
   status: string
-  challenge: string
-  challengeMessage: string // unpadded base64url-encoded bytes
-  domain?: string          // from transcript while challenge_pending; else wire `domain` if present
-  challengeTranscript: LiveChallengeTranscript // derived; present while challenge_pending
-END
-
-TYPE LiveProofRequest
-  requestId: string
-  challenge: string
-  publicKeyJwk: Ed25519 JWK
-  signature: string        // unpadded base64url Ed25519 signature
-END
-
-TYPE LiveProofResponse
-  requestId: string
-  agentId: string
-  status: string
-END
-
-TYPE LiveProofReissueResponse
-  requestId: string
-  agentId: string
-  status: string
-  challenge: string
-  challengeMessage: string // unpadded base64url-encoded bytes
-  domain: string           // derived from challengeTranscript.fqdn
-  challengeTranscript: LiveChallengeTranscript
+  domain?: string
+  publicationConfig?: PublicationConfig
+  oidcIssuerUrl?: string
+  issuanceEntry?: bytes
+  issuanceIdempotencyKey?: string
 END
 ```
 
-For `challenge_pending`, the SDK base64url-decodes `challengeMessage`, parses its
-UTF-8 JSON object, and rejects the response unless every transcript field is
-present, `protocol` has the value above, `agentId` and `nonce` equal the outer
-response, `keyId` equals the RFC 7638 thumbprint of the submitted public key,
-`fqdn` is a valid agent domain, and `expiresAt` is a valid timestamp. It then
-exposes `fqdn` as normalized `domain`. A successful reissue has the same
-requirements, using the required reissue `publicKeyJwk` to validate `keyId`.
-Other replay statuses may carry empty `challenge` and
-`challengeMessage` strings; required wire fields do not imply non-empty values,
-and `challengeTranscript` is then absent. On such a replay, `domain` is the wire
-`domain` field. A missing, null, or empty `domain` member is absent, not an error;
-a present value that is not a valid agent domain rejects the response, as an invalid
-transcript `fqdn` does.
-The current server omits it; adding it is pending server gate SR-5 in the
-[server requirements](../known-foundry-server-requirements.md). If both a
-transcript and a wire `domain` are present, they MUST match after normalization.
+Preserve `publication_config` and `oidc_issuer_url` when present. The operational
+signature over ISSUANCE proves possession of the operational key. Ignore
+`challenge` and `challenge_message`. Do not sign a registration nonce or call
+`/challenge`, `/proof`, or `/proof/reissue` as part of registration.
 
-The transcript's current wire names are `org_id`, `agent_id`, `key_id`, and
-`expires_at`. Other current Live wire names are `request_id`, `agent_id`,
-`public_key`, and `challenge_message`. Live registration, status, proof, and
-proof reissue require an owning-organization session credential or organization
-API key. SDKs MUST preserve the same request ID/idempotency key and public key
-across retries, and callers MUST supply that original public key when requesting
-a replacement challenge. Managed Live currently supports only an
-`OKP`/`Ed25519` public key with `alg="EdDSA"`; SDKs reject other algorithms before
-network I/O. Every
-registration and proof entry point MUST also reject private JWK members before
-network I/O, including private members nested in a JWKS-shaped input; public-key
-fields must never silently serialize the source object's raw private
-representation.
+A managed create can return `issuance_entry` and, on `v1`,
+`issuance_idempotency_key`. Preserve the exact decoded envelope and keep its
+submission key separate from the registration key. The entry is untrusted
+preparation input, never evidence of acceptance. Apply the same validation
+as for [managed issuance](11-c2sp-tlog-binding.md#submission-and-idempotency).
+Foundry uses `PrepareIssuance` with its own durable `issuanceKey`; a create
+response must not replace that key. If preparation is absent
+on `v1`, use `PrepareIssuance` when eligible; do not repeat creation to fetch it.
+On `v2`, creation includes the prepared entry and no submission key.
 
 #### AgentRegistration
 
@@ -963,6 +915,8 @@ Registry registration or verification result for a local identity.
 |-------|------|----------|-------------|
 | `id` | string | yes | Immutable registry agent ID, retained across retries and supplied to instance-safe lifecycle mutations. For `v2`, this is `stream_id`. |
 | `domain` | string | yes | Registered agent FQDN. |
+| `issuanceEntry` | bytes | conditional | Prepared ISSUANCE from `issuance_entry`. Required on `v2` creation, optional on managed `v1` creation. |
+| `issuanceIdempotencyKey` | string | no | Submission key for the create-time entry on `v1` only. |
 | `publicationConfig` | PublicationConfig | conditional | Authoritative publication snapshot; required for the Identity Digital adapter, decoded from `publication_config`. Retained with the immutable ID and domain. |
 | `publicationAuthority` | `"client"` or `"registry"` | yes | Registry declaration of who controls the accountable-entity key and signs the DNSid record. For the current product API, `managed="dnsid"` maps to `"registry"` and `managed="self"` maps to `"client"`; other implementations MUST report this explicitly rather than infer it solely from DNS hosting, profile tags, or key availability. |
 | `registryStatus` | string | yes | Registry-controlled registration workflow state exactly as returned by the management API, such as `PENDING`, `PROVISIONING`, `VERIFICATION`, `VERIFIED`, `READY`, `REJECTED`, `CANCELLED`, `ERROR`, `REVOKED`, or `RETIRED` on `v1`, and `PENDING`, `PROVISIONING`, `VERIFYING`, `ACTIVE`, `REVOKED`, or `RETIRED` on `v2`. This is not protocol `AgentStatus.state`. |
@@ -1026,7 +980,8 @@ governance persistence also require server integration tests, not SDK coordinati
 | Authenticated read or mutation returns a redirect, including to the same origin | Reject; no request or credential reaches the redirect target. |
 | Registry or discovery response carries unknown JSON members, including unknown readiness or authority values | Ignore the members; they never satisfy readiness or authority checks or authorize replacement. |
 | Invalid response or root/admission failure | Fail closed, preserve known creation facts and server errors, and make no fallback request. |
-| Supported existing selectors and managed Live | Preserve existing request behavior; Live still returns 202 provisioning, not ordinary 201 registration. |
+| Managed Live creation and replay | Accept headerless 201 and keyed 201/202. Reject a missing or wrong `Idempotency-Key` echo on keyed 201/202. Ignore challenge metadata and make no proof request. |
+| Named Live convergence | Accept 200 without a key echo for a matching named identity. Reject an unnamed request, conflicting echo, missing domain, or identity, name, or key mismatch. |
 | `v1` keyed ordinary replay, including stale GI or changed input | Preserve the original request/key and known identity; retain governance/mismatch errors without replacement allocation or cross-organization replay. |
 | `v2` ordinary creation and pre-issuance replay | Reject omitted domain locally; serialize it as `fqdn`; accept 201 or 200 with the same complete request and no key or automatic retry. |
 | `v2` replay after cancellation or name reuse | Preserve known stream IDs; reject a different ID as recovery of the saved registration. |

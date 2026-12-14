@@ -299,7 +299,7 @@ DNSid core does not depend on any application authentication profile.
 
 13 Known Foundry Create/Active (separate module)
   -> 12 loaded configuration and provider selection
-  -> 05 named Live/proof workflows and publication
+  -> 05 named Live registration and publication
   -> 11 resumable managed issuance
   -> shared key and durable storage interfaces
 ```
