@@ -4,23 +4,25 @@
 
 This is an initial SDK design draft for
 [RFC 9449](https://www.rfc-editor.org/rfc/rfc9449.html). It describes reusable
-SDK capabilities, required DPoP behavior, and decisions still needed before
-implementation. It is not an implementation or conformance claim.
+SDK capabilities and the initial design decisions. It does not claim
+implementation or conformance.
 
 DPoP sender-constrains OAuth access tokens and, in specified cases, refresh
 tokens to a client-held asymmetric key. A client sends a signed proof for each
 HTTP request. A resource server checks both the proof and the token's binding
 to that key. A proof alone does not authenticate a DNSid domain or grant access.
 
-The proposed initial scope is proof creation, token-endpoint proof verification,
-and protected-resource proof verification. OAuth integration is explicit and
-additive. This document does not require a new authorization server, grant type,
+This draft also proposes using the proof format and checks in RFC 9449
+sections 4.2–4.3 for standalone request authentication. The caller supplies
+trust rules without requiring an OAuth exchange or authorization decision.
+The same rules can supplement OAuth protected-resource verification.
+This document does not require a new authorization server, grant type,
 DNS record, key-discovery endpoint, or DNSid protocol change. Authorization-code
 and Pushed Authorization Request (PAR) integration are deferred, not implicitly
 covered by the initial scope.
 
-RFC requirements below cite their source sections. Additional SDK choices are
-identified as proposals; unresolved choices are listed at the end.
+RFC requirements below cite their source sections. SDK defaults and the ANS
+composition example are local policy, not RFC requirements.
 
 ## Existing building blocks
 
@@ -29,7 +31,7 @@ asymmetric key family is required.
 
 | Requirement | Existing foundation | DPoP-specific work |
 |---|---|---|
-| Asymmetric key pair | Local key providers support Ed25519 and ECDSA P-256. | Select a key accepted by the recipient; define token/key lifetime ownership. |
+| Asymmetric key pair | Local key providers support Ed25519 and ECDSA P-256. | Select a key accepted by the recipient; preserve the binding for the credential lifetime. |
 | JWS signing and verification | JOSE primitives support `EdDSA` and `ES256`. | Use DPoP headers, claims, and verification policy. |
 | Embedded public key | `KeyProvider.SigningKey()` returns a public JWK. | Serialize a public-only `jwk` protected-header member. |
 | Key binding | RFC 7638 JWK thumbprints. | Compare the proof key's SHA-256 thumbprint with authenticated `cnf.jkt`. |
@@ -40,7 +42,7 @@ asymmetric key family is required.
 | Replay integration | WBA has a caller-supplied atomic replay-policy pattern. | Track DPoP `jti`, separately from server-provided nonce validation. |
 
 These are source-level reuse candidates, not evidence of DPoP interoperability.
-An authorization server must also support the selected algorithm and token
+For OAuth, the authorization server must support the algorithm and token
 binding; having a suitable key pair does not establish that support.
 
 ## Standards and dependencies
@@ -65,7 +67,7 @@ changing existing profile acceptance rules.
 
 ## Keys and algorithms
 
-The proposed initial algorithm set is `ES256` with P-256 and `EdDSA` with
+The initial algorithm set is `ES256` with P-256 and `EdDSA` with
 Ed25519, matching existing JOSE support. RFC 9449 does not require this exact
 set. Verification needs a local algorithm allowlist; signing also needs a key
 compatible with the recipient's policy. Reject `none`, symmetric algorithms,
@@ -76,17 +78,18 @@ use JWS's fixed-width `R || S` encoding, not ASN.1 DER. Existing key-provider
 adapters remain responsible for returning the correct signature bytes.
 
 RFC 9449 permits a client-chosen key and does not require its publication in
-DNSid `ku` or any JWKS endpoint. The draft proposes explicit key-provider
-injection, allowing a dedicated DPoP key without creating a DNSid identity.
-It does not require a dedicated key or automatically select the operational
-identity key.
+DNSid `ku` or any JWKS endpoint. The caller explicitly supplies a `KeyProvider`
+and owns key selection, persistence and rotation. The SDK never selects a
+DNSid key automatically. Any provider that exposes the public JWK and signs
+the JWS input with the matching key in the required format can participate.
+Private-key export and provider-specific SDK integration are unnecessary.
 
 A dedicated key avoids coupling OAuth token use to DNSid operational rotation.
 Reusing `ku` also exposes a key that authorizes operational KEY_ROTATION to an
 additional signing workload. Using the accountable-entity `ek` key is outside
 this profile.
 
-The client must keep the selected key usable for the lifetime of its bound
+For OAuth, keep the selected key usable for the lifetime of its bound
 credentials. In particular, refresh tokens issued to public clients are bound
 to the original DPoP key (RFC 9449 section 5). Rotating a provider's active key
 does not rebind existing tokens. Do not silently switch keys, generate a
@@ -108,7 +111,7 @@ request header. Header field names are case-insensitive; JWT values are not.
 | Protected header | `typ` | `dpop+jwt`. |
 | Protected header | `alg` | Allowed asymmetric JWS algorithm compatible with the key. |
 | Protected header | `jwk` | The client's public JWK, with no private key material. |
-| Claims | `jti` | Fresh opaque identifier with negligible collision probability. Use at least 96 random bits or a UUIDv4. |
+| Claims | `jti` | Fresh opaque identifier with negligible collision probability. The SDK generates 128 cryptographically random bits. |
 | Claims | `htm` | HTTP method of this request. Methods are case-sensitive. |
 | Claims | `htu` | Absolute HTTP target URI without query or fragment. |
 | Claims | `iat` | Proof creation time as a NumericDate. |
@@ -122,8 +125,7 @@ claims must not override these values or the selected nonce.
 DPoP does not require `iss`, `sub`, `aud`, `exp`, or `kid`. An embedded JWK
 without `kid` is valid; do not apply DNSid JWKS inventory requirements to it.
 Do not add a domain-qualified key ID or infer a DNSid domain from an optional
-header or claim. Token-endpoint proof creation omits `ath`; protected-resource
-proof creation requires the access token.
+header or claim. Only protected-resource proofs carry `ath`.
 
 Serialize only public key material. On receipt, reject private-key members
 rather than stripping them and accepting the proof. Validate key structure and
@@ -135,22 +137,63 @@ Names are language-neutral draft names, not settled exports.
 
 | Operation | Inputs | Result |
 |---|---|---|
-| `CreateDPoPProof` | Explicit token-endpoint or protected-resource purpose, request method and absolute URI, selected key provider, optional server nonce; exact access token for resource access. | Compact DPoP JWT. |
-| `VerifyDPoPProof` | Request with original header multiplicity, trusted absolute target URI, explicit token-endpoint or protected-resource purpose, local time/algorithm policy, nonce and replay dependencies; validated token evidence or a caller-supplied token validator for resource access. | Verified proof key, SHA-256 thumbprint, and checked proof claims. |
+| `CreateDPoPProof` | Purpose, profile policy, method and absolute URI, explicit key provider, optional server nonce, permitted extra headers and claims; exact access token for protected resources. | Compact DPoP JWT. |
+| `VerifyDPoPProof` | Purpose, profile policy, request preserving header multiplicity and raw target, trusted absolute target URI, nonce and replay dependencies; caller-supplied token evidence or validator for protected resources. | Verified public JWK, RFC 7638 SHA-256 thumbprint, and checked claims. |
 
-Creation rejects a missing or empty access token for protected-resource use and
-any access-token argument for token-endpoint use. Never infer the purpose from
-the presence of a token.
+The caller selects the purpose and policy from trusted configuration before
+processing the request. Never infer either from the proof, token, or a failed
+check. Do not retry under another purpose or a less restrictive policy.
 
-A verified proof result is not a `VerifiedDomain`, verified access token, or
-authorization decision. The resource-access purpose must reject missing token
-validation evidence; it must not silently run token-endpoint checks instead.
+- **Standalone:** verify request possession without OAuth. Reject access-token
+  inputs, presented access tokens and `ath`. No grant or client authentication
+  semantics apply.
+- **Token endpoint:** omit `ath` and reject access-token arguments. Preserve
+  OAuth client authentication and grant handling.
+- **Protected resource:** require a nonempty access token and matching `ath`.
+  Verification also requires authenticated token binding, even when a separate
+  protocol authenticates the caller.
+
+A successful result is not a `VerifiedDomain`, verified token, or authorization
+decision. Standalone and token-endpoint proofs can look identical on the wire;
+use distinct targets or enforce a signed profile discriminator where needed.
 
 For resource access, require trusted validation evidence for the exact token
 extracted from `Authorization`. That evidence includes its
-DPoP binding, validity, and authorization context. It comes from issuer signature
-verification or authenticated introspection, not a decoded unverified JWT or an
-untrusted request field. The final API must make this trust boundary explicit.
+DPoP binding, validity, and authorization context. The caller owns JWT validation
+or authenticated introspection. It supplies trusted evidence bound to the
+exact token or a validator that returns it. The SDK checks `ath` and `cnf.jkt`;
+a decoded unverified JWT or untrusted request field is never evidence.
+
+### Profile policy
+
+Use the same two operations for all profiles. A local policy can narrow the
+algorithm set, set size and time limits, select target normalization and replay
+rules, and supply two checks. It cannot disable the chosen purpose's checks.
+Apply the same normalization to the original target on creation and verification.
+Replay policy selects the store scope, entry key and retention deadline; the
+SDK controls when the atomic check-and-record runs.
+
+- On creation, accept only explicitly allowed additional protected header and
+  claim names. Reject duplicates and collisions before signing. Reserve
+  `typ`, `alg`, `jwk` and `jti`, `htm`, `htu`, `iat`, `ath`, `nonce` in their
+  respective objects even when omitted. Extensions cannot change key selection,
+  JWS encoding or critical-extension handling.
+- By default serialize only the public JWK members used for the RFC 7638
+  thumbprint. Do not change the provider's JWK. On receipt validate the
+  original member sets before any projection. A profile may require exact
+  header and nested JWK member sets.
+- **Before signature:** a local check inspects the untrusted protected header
+  and claims for structure and key consistency. Run it on creation before
+  signing and on receipt before signature verification. It cannot replace the
+  embedded key, fetch trust evidence or establish identity.
+- **After signature:** a caller check receives the signed header and claims,
+  verified key and thumbprint, and request context. It must finish all required
+  external trust and content checks before the SDK commits replay state.
+
+Pass read-only snapshots to both checks. Reject incomplete policy configuration,
+check failures and timeouts. Neither check may act on the request or commit
+replay state. The caller can capture protocol-specific dependencies in the
+checks; the SDK needs no certificate, registration or log interfaces.
 
 ## Proof verification
 
@@ -169,27 +212,29 @@ Apply RFC 9449 section 4.3 with DPoP-specific rules:
    numeric `iat`, not a Boolean or string.
 3. Require `typ=dpop+jwt`, an allowed asymmetric `alg`, and a valid public
    `jwk`. Apply this profile's own header rules. The proposed initial profile
-   implements no critical extensions or detached/unencoded payloads.
+   implements no critical extensions or detached/unencoded payloads. Run the
+   before-signature check here.
 4. Verify the signature against that embedded key. Do not follow `jku`, `x5u`,
    or other proof-controlled discovery references.
 5. Match `htm` to the actual request method and `htu` to the trusted target URI,
-   excluding query and fragment. Apply RFC 3986 syntax- and scheme-based
+   excluding query and fragment. By default apply RFC 3986 syntax- and scheme-based
    normalization as recommended by RFC 9449 section 4.3. Do not lowercase paths
    or decode reserved delimiters into different resources.
-6. Require freshness within the configured finite age/skew window. This draft
-   proposes checking `iat`; a server-timestamped nonce alternative would need
-   an explicit policy. Do not depend on an `exp` claim for proof freshness.
+   For protected resources, check `ath` against the extracted token now.
+6. Check `iat` against the selected freshness window. Do not depend on an
+   `exp` claim or a server timestamp in a nonce for proof freshness.
 7. The server decides whether to issue a nonce. Once it supplies one to the
    client, reject proofs with a missing, invalid, or stale nonce (RFC 9449
    sections 4.3 and 11.3).
-8. For resource access, verify `ath` before invoking any caller-supplied token
-   validator. This avoids introspection for proofs that fail local checks.
-   Require validation evidence and compare the proof key's RFC 7638 SHA-256
-   thumbprint with authenticated `cnf.jkt`. Independently require the token's issuer,
-   audience, expiry, active state where applicable, and application permissions.
-9. Apply the replay policy atomically before returning. Recheck proof, token,
-   and nonce validity after dependencies complete so slow verification cannot
-   return expired evidence.
+8. For protected resources, obtain validation evidence now, invoking the token
+   validator only after local checks pass. Compare the verified key's thumbprint
+   with authenticated `cnf.jkt`. Require the token's issuer, audience, expiry,
+   active state where applicable, and application permissions.
+9. Run the after-signature check. Require all evidence to remain valid through
+   completion, including any caller-supplied validity deadlines.
+10. Recheck freshness and atomically check and record replay state last. Reject
+    duplicates and store failures. Recheck time limits after slow dependencies,
+    including the store, before returning success.
 
 The host must supply the externally visible target URI through trusted server
 configuration or authenticated proxy metadata. Do not trust arbitrary incoming
@@ -197,9 +242,9 @@ configuration or authenticated proxy metadata. Do not trust arbitrary incoming
 
 ## OAuth and HTTP integration
 
-DPoP requires HTTPS and does not protect request bodies, query parameters, or
-general headers. It does not replace HTTP Message Signatures when an application
-needs integrity for those components (RFC 9449 sections 3 and 11.7).
+DPoP requires HTTPS. The base claims do not protect request bodies, query
+parameters or general headers. DPoP does not replace HTTP Message Signatures
+for integrity of those components (RFC 9449 sections 3 and 11.7).
 
 At the token endpoint, attach the proof independently of grant and client
 credentials. Preserve existing client authentication. An invalid proof uses
@@ -219,9 +264,9 @@ before signing or sending; it must not replace or combine credentials. This
 Authorization conflict rule does not prohibit token-endpoint client credentials.
 
 Resource servers supporting both Bearer and DPoP must reject a DPoP-bound token
-presented as Bearer (section 7.2). The proposed client integration requires DPoP
-protection and rejects Bearer token responses rather than silently downgrading.
-Existing Bearer-only OIDC behavior remains unchanged when DPoP is not selected.
+presented as Bearer (section 7.2). OIDC exchange requires explicit opt-in
+to DPoP. Once selected, reject Bearer token responses rather than silently
+downgrading. Otherwise the existing Bearer-only contract remains unchanged.
 
 Use issuer metadata `dpop_signing_alg_values_supported` and resource challenges'
 `algs` values when available, intersected with local policy and key capability.
@@ -250,20 +295,18 @@ send an authorization server's nonce to a resource server, another issuer, or
 an unrelated origin. Nonce state is separate from OIDC ID-token nonces.
 
 DPoP server nonces can be reused with different proofs. They must not be treated
-as WBA's single-use request nonces. For replay detection, the draft proposes an
-atomic check-and-record of `(proof-key thumbprint, jti)` within the verifier's
-protection space, retained through the proof acceptance deadline including skew.
-Replicas accepting the same requests need shared replay state or an equivalent
-guarantee. Store failures reject; time checks alone do not detect replay.
-RFC 9449 requires limited proof lifetimes but does not mandate this exact replay
-store design.
+as WBA's single-use request nonces. Verification requires a caller-supplied
+atomic replay store. By default, check and record `(proof-key thumbprint, jti)`
+within the verifier's protection space through the last acceptable proof time
+plus grace. Replicas accepting the same requests must share replay state.
+Reject missing, unavailable or full stores. The SDK controls commitment and
+does not supply distributed storage. RFC 9449 requires limited proof lifetimes
+but does not mandate this store design.
 
-Generate a fresh proof for every retry, including a nonce-challenge retry.
-Transport helpers must bound retries under one overall deadline and must not
-follow redirects or resend a prepared proof automatically. A caller can prepare
-a new request for an approved target. A new proof does not make repeating an
-application operation safe; automatic retry policy must account for body
-replayability and whether the server might already have performed the operation.
+Return nonce challenges to the caller without automatic retry. Never follow
+redirects or resend a prepared proof automatically. A caller retry requires
+a fresh proof, an approved target and the remaining overall deadline. Check
+body replayability and whether the server might already have acted.
 
 ## DNSid integration boundary
 
@@ -279,22 +322,100 @@ access, optional DNSid-subject verification continues to follow
 freshness, and current application-peer evidence. Proof verification alone
 cannot return or substitute for successful DNSid verification.
 
-No DNSid-specific delegation, embedded domain claim, or direct proof-key-to-`ku`
-binding is proposed here. Such behavior would need separate authenticated
-binding rules beyond RFC 9449.
+A caller can require a match to a separately verified DNSid operational key.
+Compare RFC 7638 SHA-256 thumbprints, never key IDs. The SDK does not infer
+that binding from the proof or define delegation.
 
-## Configuration and resource bounds
+## Composition example: ANS Method B
+
+This example maps ANS-6 (`spec/ans-6-agent-authentication.md`) sections
+7.2–7.8 and 7.13 to caller policy. It adds no ANS mode. Use **standalone** without
+OAuth, or **protected resource** with all OAuth checks, including `cnf.jkt`.
+Use one parser for the token bytes. In the standalone example reject
+`Authorization` and `ath`; never fall back to standalone on a token error.
+
+### Request and proof policy
+
+- At startup require an authority allowlist or a trusted external authority
+  joined to each request's actual path. Reject untrusted authorities and
+  repeated `DPoP`, `Authorization`, `X-SCITT-Receipt` or `X-ANS-Status-Token`
+  fields before proof work. Never use a constant target for multiple paths.
+- On both sides lowercase scheme and host, drop the default port, query and
+  fragment, and replace an empty path with `/`. Preserve every other path byte,
+  including dot segments and percent escapes. Require the signed `htu` to equal
+  that target. Reject if the original path is unavailable. Keep authority-bearing
+  parameters out of the query.
+- Bound the proof before parsing (8 KiB in the reference profile). Require
+  Unix seconds and `abs(now - iat) <= skew` (default 120 seconds), without
+  adding a separate age allowance. Limit `jti` to 128 bytes.
+- Inject the agent's P-256 signing provider. Require exactly `typ=dpop+jwt`,
+  `alg=ES256`, `jwk` and `x5c`. The JWK contains exactly `kty=EC`, `crv=P-256`,
+  `x` and `y` (32 bytes each, unpadded base64url). The caller supplies `x5c`
+  as an array of one standard-base64 DER Identity Certificate.
+- Before signature work the caller checks the leaf's validity interval under
+  the profile's skew policy and compares its P-256 coordinates byte-for-byte
+  with the JWK. Require a well-formed `ans_content_digest` and, if present,
+  integer `ans_profile` equal to 1. Absence means revision 1. Ignore unknown
+  payload claims. The closed header set and ANS registration trust in place
+  of normal `x5c` path validation are ANS-specific deviations (ANS-6 §7.9).
+
+### Caller checks after signature and before replay
+
+1. Verify the live ANS registration, status token and transparency receipt
+   under ANS-6 §7.5. Require the receipt unless explicitly waived; always
+   verify a supplied receipt. Match the leaf DER SHA-256 fingerprint against
+   `validIdentityCerts`, the `ans://` SAN host against the authenticated name,
+   and the receipt's full versioned name and agent identifier as applicable.
+2. For the dual-identity use case, independently verify the expected DNSid
+   under draft-ihsanullah-dnsid-01, “Operational Key Service” and “Interactive
+   Verification”, and the [shared identity contracts](README.md#identity-resolution).
+   Require fresh ACTIVE status, applicable peer and bilateral binding evidence,
+   and exactly one current operational signing key at `ku`. Check algorithm
+   compatibility and compare its RFC 7638 SHA-256 thumbprint with the verified
+   proof key's. The caller owns the identity mapping. A matching name, `kid`,
+   certificate fingerprint or superseded key cannot establish this binding.
+3. Only after trust succeeds, enforce content limits and compare the signed
+   `ans_content_digest` with unpadded base64url SHA-256 of the received content.
+   The signer supplies this claim on every request, including the digest of
+   zero bytes for empty content. Both sides hash after transfer decoding but
+   before content decoding (gzip stays compressed). Finish any streaming
+   comparison before replay commitment or application use. A `Content-Digest`
+   header cannot substitute for the claim.
+
+Finally, atomically record a fixed-width digest of `jti` across all replicas
+serving the same authority, not separately per key. Retain it through at least
+`iat + skew + grace` (for example, five seconds of grace). Reject on capacity
+or error; never evict live entries to admit a proof.
+
+## Initial design decisions and defaults
+
+The SDK uses the same two operations and validation callbacks for all profiles.
+The following defaults apply unless the selected profile specifies otherwise.
+
+| Setting | SDK default |
+|---|---|
+| Proof freshness | `now - 120 s <= iat <= now + 30 s` |
+| Compact proof size before parsing | 8 KiB maximum |
+| `jti` | 128 random bits on creation; 128 UTF-8 bytes maximum on receipt |
+| Replay retention | Through `iat + maximum age + 5 s` (grace) |
+| Server nonce | Optional until issued, then required |
+
+Future skew does not extend the maximum age. Method B replaces the freshness
+window with its symmetric bound and uses that bound for replay retention.
+
+### Configuration and resource bounds
 
 DPoP settings belong to this profile, not `DnsidConfig`. Reuse the shared
 [configuration ownership](README.md#profile-configuration-ownership) and
 [resource-budget](README.md#verification-resource-budgets) contracts. Validate
-and snapshot policy before work. Age limits must be positive and finite; skew
-must be finite and non-negative, with explicit zero preserved.
+and freeze the selected policy for each operation. Age limits must be positive
+and finite; skew and grace must be finite and non-negative. Preserve explicit zero
+where allowed.
 
 Bound proof/header/claim sizes, JWK parsing, identifier and nonce lengths,
 replay-store allocation, nonce state, and verification concurrency before costly
 work. Network integration shares a finite deadline across discovery, exchange,
-nonce retries, token validation, and optional DNSid verification. Do not log
+nonce retries, token validation, caller checks and replay storage. Do not log
 access tokens, complete proofs, or private key material in errors.
 
 ## Planned conformance coverage
@@ -309,7 +430,8 @@ also cover:
   rejection of other JWT/JWS profile types as DPoP proofs.
 - Method case, URI normalization, query/fragment exclusion, reserved escapes,
   and trusted-proxy URI reconstruction.
-- Invalid signatures, stale/future proofs, zero skew, and expiry during work.
+- Invalid signatures, inclusive age and future-skew boundaries, zero skew,
+  expiry during work, proof size at and above 8 KiB, and missing replay storage.
 - Missing or unexpected access-token arguments for the selected purpose;
   mixed-case DPoP schemes; duplicate, combined, or malformed credentials.
 - No validator call for malformed, expired, or `ath`-mismatched proofs.
@@ -324,20 +446,27 @@ also cover:
 - Key activation during signing, token/key mismatch after rotation, restart
   with persisted credentials, and failed key-provider operations.
 
+Exercise the composition contract with caller-supplied Method B checks:
+
+- Standalone success without OAuth; composed success with OAuth; no fallback
+  on unexpected `ath`, missing token, invalid binding or failed profile checks.
+- Reserved-field collisions, minimal signing JWK without provider mutation,
+  extra header or JWK members, multiple leaves, expired or mismatched leaf
+  before signature work, unsupported revision and ignored unknown claims.
+- Raw paths differing only by escapes or dot segments, default ports, empty
+  paths, untrusted authority and duplicate evidence fields.
+- Failed registration, stale DNSid status or rotated `ku` prevents hashing.
+  Missing, malformed or changed content digests reject; cover empty and gzip
+  content. No failed trust or content check consumes a replay entry.
+- Exact skew and 128-byte identifier boundaries, grace retention, saturation,
+  and concurrent reuse across replicas and keys. Only one request succeeds.
+
 These are proposed coverage requirements. This draft adds no executable vectors
 and makes no claim that existing tests establish these behaviors.
 
-## Open decisions
+## Deferred work
 
-1. Final public API and token-validation evidence contract, including whether
-   JWT validation and introspection remain entirely caller-owned initially.
-2. Default proof age, clock skew, input limits, and replay-store ownership.
-3. Final initial algorithm policy and a target issuer for interoperability
-   checks; existing Ed25519/P-256 support does not establish issuer support.
-4. Exact opt-in integration with OIDC exchange and nonce handling, without
-   changing existing Bearer contracts or adding a general OAuth client.
-5. Token/key persistence ownership and deployment guidance for dedicated versus
-   shared operational keys. Non-extractable browser keys and cloud-provider
-   support need separate capability checks.
-6. Later authorization-code binding with `dpop_jkt` and PAR support under
-   RFC 9449 section 10, without replacing PKCE or claiming those flows today.
+Automatic nonce retries and authorization-code binding with `dpop_jkt` and
+PAR (RFC 9449 section 10) are outside the initial scope. Code binding does
+not replace PKCE. Interoperability checks against particular OAuth issuers
+and signing providers are not prerequisites for the interface design.
