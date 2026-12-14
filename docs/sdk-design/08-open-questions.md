@@ -20,6 +20,15 @@ Design: [13](13-known-foundry.md). Server assumptions and gates:
 
 ## Open Questions
 
+### Advertised-log trust upstream agreement
+
+The local [method amendment](../log-method-extensions/c2sp-tlog-log-method.md#41-explicit-advertised-log-trust)
+changes trust bootstrap relative to upstream revision
+`1cd7119c901012f3dc15e09d2f6e2c847d2831ed`. Specification maintainers must agree
+on the amendment before SDK release. Native implementations and conformance
+requirements do not remove this gate. Track endpoint deployment and executable
+cross-SDK coverage separately; neither is claimed by the design amendment.
+
 ### Azure Key Vault first-key provisioning and references
 
 What explicit first-key provisioning operation and immutable reference form

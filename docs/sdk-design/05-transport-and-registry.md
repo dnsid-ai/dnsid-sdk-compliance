@@ -65,7 +65,12 @@ Semantics:
 - The setting applies to every fetch the SDK makes with this `TransportConfig`:
   JWKS, status, and capabilities documents, OIDC discovery and JWKS, and the
   C2SP verification factory's default resource fetcher when it is given this
-  configuration. It does not apply to injected fetchers
+  configuration. This includes advertised-log profile and resource reads:
+  counterparties may select any valid HTTPS path or port on matching hosts,
+  even if the operator intended the allowance for one testnet log. Record
+  authentication does not approve that destination or prevent these reads
+  before counterparty acceptance. Use narrow allowances; TLS and address-class
+  restrictions still apply. It does not apply to injected fetchers
   ([01: injected-transport conflicts](01-core-identity-manager.md#configuration-ownership-and-loading)).
 - Entries are validated at construction: IP literals, ports, schemes, paths,
   and credentials are rejected with `ArgumentError`.
