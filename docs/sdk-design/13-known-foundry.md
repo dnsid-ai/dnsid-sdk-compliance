@@ -202,7 +202,8 @@ the next mutation. Each call uses one finite deadline.
    request, and call `RegisterLiveAgent` with `registrationKey` as the
    `Idempotency-Key` header. Validate the response binding and identity as
    specified in [05](05-transport-and-registry.md#live-provisioning-types).
-   Persist the ID, domain, request ID, and status. If the domain is absent,
+   Persist the ID, domain, local `registrationKey` as `requestId`, and status.
+   If the domain is absent on 201/202,
    persist the known facts and return a resumable error. Replay the identical
    request on the next call. Once the ID and domain are saved, use authenticated
    reads instead of another create.
@@ -239,8 +240,10 @@ issuanceKey = base64url-no-pad(SHA-256(JCS([
 ])))
 ```
 
-The Live `request_id` equals `registrationKey`; the server's internal operation ID
-can differ. When saved state exists, keep its initial key binding through retries,
+When present, the Live response `request_id` must equal `registrationKey`.
+On HTTP 200 convergence, keep the local key for recovery even if the server
+returns no request ID. It does not identify the original creation operation.
+When saved state exists, keep its initial key binding through retries,
 credential changes, and rotation. Without saved state, use the provider's current
 key. Freeze creation input while the outcome is unknown.
 
@@ -248,7 +251,7 @@ Replicas that use the same key and name converge on one server identity. They al
 converge on one ISSUANCE through [Issuance Recovery](#issuance-recovery). A replica
 with a different key receives `KEY_MISMATCH` and the known facts; the SDK does not
 pick, copy, or adopt keys. A replica without saved state relies on the server
-returning the identity on replay (SR-5).
+returning the identity on replay or named convergence (SR-5).
 
 The SDK does not decide name reuse, replacement, or cleanup. It relies on the server
 assumptions in the

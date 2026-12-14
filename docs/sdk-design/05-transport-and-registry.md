@@ -855,15 +855,24 @@ from the source object.
 For hosted `v1`, the caller can omit the `Idempotency-Key` header for a single
 create. Do not automatically retry an unknown outcome without a key.
 [Foundry](13-known-foundry.md#durable-setup) always supplies a key. Reuse the
-same header and complete request on replay. Reject a missing or mismatched
-response header on a keyed request and a conflicting `request_id` if present.
+same header and complete request on replay. For keyed HTTP 201 and 202,
+require the response `Idempotency-Key` header to match the request exactly.
+Reject a conflicting echo or `request_id` on any keyed response.
 Keep the original request and key for recovery; do not bind the operation to
 an identity from a rejected response.
 
 | Response | Mapping |
 |---|---|
+| HTTP 200 | Named convergence only. A different operation matched an existing Live identity. Read `id`, `domain`, and `status`. No `Idempotency-Key` echo or `request_id` is required. |
 | HTTP 201 | Read `id`, `domain`, and `status`. Headerless creation does not guarantee keyed replay. |
 | HTTP 202 | For a caller-supplied public key, the keyed response uses `agent_id` and `request_id`. Read `domain` from the response. A status of `challenge_pending` does not describe current registry progress. |
+
+For HTTP 200, the registry matches the authenticated organization, exact name,
+current operational public key, and capabilities URL. Require a named request,
+an exact `name` match, and a valid `domain`. Require `public_key` to identify
+one operational key (JWK or single-key JWKS) with the submitted key's RFC 7638
+thumbprint. Reject conflicts with any saved identity ID or domain.
+This response identifies an existing agent; it does not confirm keyed replay.
 
 Reject other success statuses, missing identity IDs or statuses, and conflicting
 IDs. Normalize a supplied domain and reject an invalid one. If the domain is
@@ -872,7 +881,7 @@ for progress once the domain is known.
 
 ```
 TYPE LiveProvisioningResponse
-  requestId?: string   // validated registration key for a keyed request
+  requestId?: string   // absent on named convergence without an echo
   agentId: string
   status: string
   domain?: string
@@ -971,7 +980,8 @@ governance persistence also require server integration tests, not SDK coordinati
 | Authenticated read or mutation returns a redirect, including to the same origin | Reject; no request or credential reaches the redirect target. |
 | Registry or discovery response carries unknown JSON members, including unknown readiness or authority values | Ignore the members; they never satisfy readiness or authority checks or authorize replacement. |
 | Invalid response or root/admission failure | Fail closed, preserve known creation facts and server errors, and make no fallback request. |
-| Managed Live creation and replay | Accept headerless 201 and keyed 201/202. Reject a missing or wrong key echo on keyed responses. Ignore challenge metadata and make no proof request. |
+| Managed Live creation and replay | Accept headerless 201 and keyed 201/202. Reject a missing or wrong `Idempotency-Key` echo on keyed 201/202. Ignore challenge metadata and make no proof request. |
+| Named Live convergence | Accept 200 without a key echo for a matching named identity. Reject an unnamed request, conflicting echo, missing domain, or identity, name, or key mismatch. |
 | `v1` keyed ordinary replay, including stale GI or changed input | Preserve the original request/key and known identity; retain governance/mismatch errors without replacement allocation or cross-organization replay. |
 | `v2` ordinary creation and pre-issuance replay | Reject omitted domain locally; serialize it as `fqdn`; accept 201 or 200 with the same complete request and no key or automatic retry. |
 | `v2` replay after cancellation or name reuse | Preserve known stream IDs; reject a different ID as recovery of the saved registration. |

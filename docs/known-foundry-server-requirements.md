@@ -8,9 +8,11 @@ open. It is not a server specification and does not claim deployed support.
 
 ## Evidence and Ownership
 
-Hosted Live registration at server commit `07b4fda75` uses bilateral ISSUANCE
-for proof of possession. Both workflow engines enter `VERIFIED` before publishing
-the record and waiting for ISSUANCE. See [the registry contract](sdk-design/05-transport-and-registry.md#live-provisioning-types).
+| Source | Behavior observed in source, not a deployment guarantee |
+|---|---|
+| [Hosted server `07b4fda75`](https://github.com/Identity-Digital/dnsid/commit/07b4fda75cd8b2fac311bb3807da7bdd8eb42be9) | [Temporal](https://github.com/Identity-Digital/dnsid/blob/07b4fda75cd8b2fac311bb3807da7bdd8eb42be9/internal/temporal/live_registration_workflow.go#L256-L265) and the [lease executor](https://github.com/Identity-Digital/dnsid/blob/07b4fda75cd8b2fac311bb3807da7bdd8eb42be9/internal/wfexec/wfpaid/live_registration.go#L214-L235) enter `VERIFIED` before publication and wait for bilateral ISSUANCE before `READY`. |
+| [Live response writer](https://github.com/Identity-Digital/dnsid/blob/07b4fda75cd8b2fac311bb3807da7bdd8eb42be9/internal/api/agent_create_live.go#L47-L102) | Keyed caller-key creation and replay echo `Idempotency-Key` and return `domain` in the 202 body. |
+| [Named Live handler](https://github.com/Identity-Digital/dnsid/blob/07b4fda75cd8b2fac311bb3807da7bdd8eb42be9/internal/api/live_create_compat.go#L209-L230) and [replay test](https://github.com/Identity-Digital/dnsid/blob/07b4fda75cd8b2fac311bb3807da7bdd8eb42be9/internal/api/agent_create_converge_test.go#L215-L237) | A different operation for a matching active identity returns [HTTP 200 with the existing identity](https://github.com/Identity-Digital/dnsid/blob/07b4fda75cd8b2fac311bb3807da7bdd8eb42be9/internal/api/agent_handlers.go#L289-L314), without a key echo. |
 
 Historical review (2026-11-05):
 
@@ -89,7 +91,7 @@ Final E2 SCENs are the wire authority. Ordinary sandbox registration stays uncha
 | SR-2 | Exact organization/name ownership, including pending rows. Matching concurrent requests return one identity. A different key fails without changing the identity or consuming a domain. | PR #3150. Further name policy needs server agreement. |
 | SR-3 | Commit identity, domain reservation or pool assignment, and workflow handoff together. Live activation requires accepted bilateral ISSUANCE. Recover unfinished workflows without a client call. | #45, #46, #48. |
 | SR-4 | Identity bindings outlive the replay cache. Delayed requests, cleanup, and terminal transitions never allocate a replacement or revive an old identity. | #45, #47, #48. PR #3150 as reviewed releases the name on revoke, retire, and soft deletion; that must change before the initial-create gate passes. |
-| SR-5 | Bind named Live create and replay to the supplied `Idempotency-Key`. Return the same identity ID and assigned domain for the same organization, name, and key. A replica without local state must be able to resume from authenticated status. | The hosted keyed 202 response can report `challenge_pending`. Ignore the challenge and read current state from the status route. |
+| SR-5 | Return `domain` in the response body once assigned, on both create and replay. Echo the exact `Idempotency-Key` response header on keyed 201/202 responses. A different operation matching the same organization, Live name, current public key, and capabilities URL returns the existing identity and `domain` with HTTP 200. | [Named convergence](sdk-design/05-transport-and-registry.md#live-provisioning-types) does not require a key echo. Read authenticated status for progress; ignore `challenge_pending`. |
 | SR-6 | Validate signatures before durably admitting submitted ISSUANCE bytes. An invalid signature does not consume the issuance key. Expose accepted-entry and preparation-reclaim facts. When an ISSUANCE is already accepted, reject a new preparation or different submitted bytes with a structured error; never accept a second ISSUANCE. The SDK relies on this rejection to find another replica's ISSUANCE. | #46. Different bytes under an accepted issuance key are rejected, not given its receipt. Open: whether `TLOG_INVALID_ENTRY` can be transient, and whether the same issuance key may prepare again after it; 11 never reclaims a preparation that entered submission. |
 | SR-7 | Report registry progress, customer-action outcomes, structured errors, and publication fields (including `ek_url`). Readiness requires issuance, log inclusion, and publication. | #47. Wrong key is 409 `KEY_MISMATCH`. E2 #2 also lists `NAME_IN_USE`; confirm whether it stays, and when. |
 | SR-8 | Replacement after revoke or retire gets a new domain and log stream; the old identity stays terminal. Delayed old creates do not trigger it. | Not agreed; see the [proposal](#proposal-name-reuse-and-failed-provisioning). Separate gate. |
@@ -117,7 +119,7 @@ Rules are per authenticated organization and exact name.
 | Situation | Assumed server behavior |
 |---|---|
 | Provisioning fails or is unfinished | The name stays bound to the original attempt and key. A same-key retry resumes it. A different key gets `KEY_MISMATCH`. |
-| Nonterminal identity; caller supplies the identity's current key after rotation | Return the existing identity, not `KEY_MISMATCH`, with `request_id` equal to the caller's Idempotency-Key. PR #3304 does this: it compares against the stored key, which rotation replaces. A superseded key of that identity gets `KEY_MISMATCH` there. E2 has not confirmed either as the contract. |
+| Nonterminal identity; caller supplies the current key after rotation | With matching name and capabilities URL, return the existing identity via HTTP 200 convergence. Confirm this case after rotation under SR-5. |
 | Nonterminal identity; caller supplies an unrelated key | `KEY_MISMATCH`; no change. |
 | REVOKED or RETIRED; caller uses a key from that identity | Return the terminal identity with its ID, domain, and status; allocate nothing. |
 | REVOKED or RETIRED; caller supplies a new, unused key | After SR-8 is enabled: create a fresh identity and domain, with no separate replacement API. Before SR-8: return a terminal error and allocate nothing. Open for E2: its HTTP status and code, and whether it carries the ID, domain, and status. |
@@ -144,9 +146,12 @@ needed. Record server and SDK revisions.
   completed work does not relaunch.
 - [ ] SR-4: replay-cache expiry, restarts, lost responses, and deletion cause no
   reallocation or revival.
-- [ ] SR-5: create, replay, and restart without a nonce exchange. A replica
-  without local state recovers the ID and domain. After rotation, replay with
-  the current key and confirm `READY` through authenticated status.
+- [ ] SR-5: create and replay the same keyed operation without a nonce exchange.
+  Check the exact `Idempotency-Key` response header and the same ID and body
+  `domain` on both responses. With a different operation key and matching inputs,
+  expect HTTP 200 with that ID and `domain` even without a key echo. Repeat after
+  rotation from a replica without saved state using the current public key.
+  Confirm `READY` through authenticated status.
 - [ ] SR-6: interrupted submissions reuse exact bytes; a competing
   signature is rejected and its replica recovers the accepted entry;
   invalid then valid submission succeeds.
