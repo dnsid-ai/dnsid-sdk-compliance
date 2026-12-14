@@ -8,7 +8,11 @@ open. It is not a server specification and does not claim deployed support.
 
 ## Evidence and Ownership
 
-Reviewed 2026-11-05:
+Hosted Live registration at server commit `07b4fda75` uses bilateral ISSUANCE
+for proof of possession. Both workflow engines enter `VERIFIED` before publishing
+the record and waiting for ISSUANCE. See [the registry contract](sdk-design/05-transport-and-registry.md#live-provisioning-types).
+
+Historical review (2026-11-05):
 
 | Source | Status |
 |---|---|
@@ -39,16 +43,24 @@ sequenceDiagram
     SDK->>Keys: Get signing key
     SDK->>State: Persist public key and creation intent
     SDK->>Registry: Named Live create or replay
-    Registry-->>SDK: Identity ID, domain, proof facts
+    Registry-->>SDK: Identity ID, domain, request ID, status
     SDK->>State: Persist facts and release lock
     SDK-->>App: Handle (signing paused)
     App->>SDK: id.active()
     SDK->>State: Lock and reload
-    SDK->>Registry: Complete proof
-    SDK->>Registry: Read publication config and entity key
-    SDK->>Registry: Prepare, countersign, submit persisted bytes
-    SDK->>Public: On rejection, recover the accepted ISSUANCE
-    Registry->>Public: Append and publish
+    SDK->>Registry: Poll authenticated status until VERIFIED or READY
+    SDK->>Registry: Read publication configuration
+    SDK->>Public: Fetch entity key
+    alt VERIFIED and issuance needed
+        SDK->>Registry: Prepare, countersign, submit persisted bytes
+        alt Accepted
+            Registry->>Public: Append accepted entry
+        else Rejected
+            SDK->>Public: Check for a competing accepted ISSUANCE
+        end
+    else READY without saved issuance
+        SDK->>Public: Recover the accepted ISSUANCE
+    end
     SDK->>Public: Verify current key, ACTIVE, log evidence
     SDK->>State: Persist completion and release lock
     SDK-->>App: Same handle, signing enabled
@@ -75,9 +87,9 @@ Final E2 SCENs are the wire authority. Ordinary sandbox registration stays uncha
 |---|---|---|
 | SR-1 | Authorize the organization; enforce verified-domain gates, tenant isolation, key validation, and quotas before effects. Do not expose other tenants' facts. | E2/E4, ABU-1. API-key authentication alone is not authorization. |
 | SR-2 | Exact organization/name ownership, including pending rows. Matching concurrent requests return one identity. A different key fails without changing the identity or consuming a domain. | PR #3150. Further name policy needs server agreement. |
-| SR-3 | Commit identity, domain reservation or pool assignment, and workflow handoff together. Paid registration waits for proof. Recover unfinished workflows without a client call. | #45, #46, #48. |
+| SR-3 | Commit identity, domain reservation or pool assignment, and workflow handoff together. Live activation requires accepted bilateral ISSUANCE. Recover unfinished workflows without a client call. | #45, #46, #48. |
 | SR-4 | Identity bindings outlive the replay cache. Delayed requests, cleanup, and terminal transitions never allocate a replacement or revive an old identity. | #45, #47, #48. PR #3150 as reviewed releases the name on revoke, retire, and soft deletion; that must change before the initial-create gate passes. |
-| SR-5 | Preserve caller-key Live 202 and proof semantics, with `request_id` equal to the Idempotency-Key. **A replay with the same organization, name, and public key returns the identity ID, domain, and status**, so a replica without local state can resume. The domain is a `domain` member of `LiveProvisioningResponse`, matching the `Agent` schema, present on every response once a domain is assigned. A replay at any stage, including `READY`, answers 202 with the current registry status, never the ordinary 201 create response. Reissue only expired proof on the same key. | PR #3304 returns only `request_id`, `agent_id`, and `status` on a challenge-free replay. Adding `domain` is a release gate; SDKs read it when present. #3304 also reports the stored preflight status (`provider_deferred`) instead of the registry status, and answers 201 when the reservation is not provider-deferred. |
+| SR-5 | Bind named Live create and replay to the supplied `Idempotency-Key`. Return the same identity ID and assigned domain for the same organization, name, and key. A replica without local state must be able to resume from authenticated status. | The hosted keyed 202 response can report `challenge_pending`. Ignore the challenge and read current state from the status route. |
 | SR-6 | Validate signatures before durably admitting submitted ISSUANCE bytes. An invalid signature does not consume the issuance key. Expose accepted-entry and preparation-reclaim facts. When an ISSUANCE is already accepted, reject a new preparation or different submitted bytes with a structured error; never accept a second ISSUANCE. The SDK relies on this rejection to find another replica's ISSUANCE. | #46. Different bytes under an accepted issuance key are rejected, not given its receipt. Open: whether `TLOG_INVALID_ENTRY` can be transient, and whether the same issuance key may prepare again after it; 11 never reclaims a preparation that entered submission. |
 | SR-7 | Report registry progress, customer-action outcomes, structured errors, and publication fields (including `ek_url`). Readiness requires issuance, log inclusion, and publication. | #47. Wrong key is 409 `KEY_MISMATCH`. E2 #2 also lists `NAME_IN_USE`; confirm whether it stays, and when. |
 | SR-8 | Replacement after revoke or retire gets a new domain and log stream; the old identity stays terminal. Delayed old creates do not trigger it. | Not agreed; see the [proposal](#proposal-name-reuse-and-failed-provisioning). Separate gate. |
@@ -85,9 +97,7 @@ Final E2 SCENs are the wire authority. Ordinary sandbox registration stays uncha
 ## Decisions Still Owned Outside the SDK Design
 
 - **E2 #45/#47:** Replacement intent, historical lookup, and the error matrix.
-- **E2 #46:** Whether the Live proof challenge stays (ISSUANCE countersigning stays
-  either way); which provisioning outcomes are recoverable or terminal. The 48-hour
-  wait then ERROR is current behavior, not final policy.
+- **E2 #46:** Which provisioning outcomes are recoverable or terminal.
 - **E2 #47 / E5:** Compatibility negotiation.
 - **Product / E2:** A Foundry-specific selector, only if Foundry and Live
   organizations need different rules in one deployment.
@@ -134,9 +144,9 @@ needed. Record server and SDK revisions.
   completed work does not relaunch.
 - [ ] SR-4: replay-cache expiry, restarts, lost responses, and deletion cause no
   reallocation or revival.
-- [ ] SR-5: the SDK flow creates, replays, proves, and restarts; a replay without
-  local state returns ID, domain, and status, then completes proof. After rotation,
-  a replay with the current key returns the existing `READY` identity with 202.
+- [ ] SR-5: create, replay, and restart without a nonce exchange. A replica
+  without local state recovers the ID and domain. After rotation, replay with
+  the current key and confirm `READY` through authenticated status.
 - [ ] SR-6: interrupted submissions reuse exact bytes; a competing
   signature is rejected and its replica recovers the accepted entry;
   invalid then valid submission succeeds.

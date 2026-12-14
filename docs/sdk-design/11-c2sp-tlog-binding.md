@@ -487,10 +487,10 @@ governance service and the operational key at the agent. The SDK flow is:
 8. The service returns the assigned log index, final `LogRef`, and any available
    acceptance or proof status.
 
-The initial challenge or registration signature is not a substitute for
-`sigs.op`; it generally covers different bytes. The service MUST NOT reuse the
-accountable-entity key as the operational key, synthesize `sigs.op`, or require
-custody of the operational private key.
+In this flow, `sigs.op` proves possession of the operational key. No registration
+nonce is required. The agent adds `sigs.op` using its own key provider. The
+registry MUST NOT hold the operational private key, sign on the agent's behalf,
+or reuse the accountable-entity key as the operational key.
 
 ## Split KEY_ROTATION Flow
 
