@@ -151,10 +151,41 @@ fails before creation.
 The entity key comes from `publicationConfig.ekUrl`. The Foundry facade does not
 accept ordinary `domain`, `rootDomain`, or `governanceDomain` selectors.
 
-Log trust requires explicit `logTrust` or an injected `LogRegistry`. Checkpoint stores
-follow [12](12-configuration-loading.md#construction). All SDK networking uses the
-loaded transport settings. Public checks use a separate client without credentials;
-registry credentials never reach DNS, public JWKS, status, or log hosts, or redirects.
+An injected `LogRegistry` takes precedence: `logTrust` is neither defaulted nor
+inspected, new portable recovery documents omit `logTrust`, and reopening an
+existing document with an injected `LogRegistry` bypasses `logTrust` comparison
+while preserving any saved `logTrust` member on subsequent rewrites. When no
+`LogRegistry` is injected and `logTrust` is omitted at Foundry construction,
+`logTrust` defaults to DNSid-managed trust (`logTrust.managed = true`, backed by
+the embedded managed verification catalog from
+[11](11-c2sp-tlog-binding.md#dnsid-managed-trust)), and the resolved
+`{"managed": true}` binding is persisted in new portable recovery documents.
+Configuration loaders ([12](12-configuration-loading.md#loaded-configuration))
+still leave omitted `logTrust` absent, and core `IdentityManager` construction
+([01](01-core-identity-manager.md#configuration-ownership-and-loading),
+[12](12-configuration-loading.md#construction)) does not apply this default. When
+no `LogRegistry` is injected and `logTrust` is supplied, explicit valid
+selections (`discovery: true`, `managed: true`, `profiles`, `managed: true` with
+`profiles`, `policyDocument`, or `policyUrl`) are preserved unchanged; explicit
+empty or invalid values — empty `{}` objects, `managed: false`, or
+`discovery: false` wherever the source or binding distinguishes presence from
+omission (such as a deployment file or nullable/presence-tracked fields per
+[12](12-configuration-loading.md#loaded-configuration)), as well as empty
+`profiles`, blank or non-HTTPS `policyUrl`, empty or whitespace-only
+`policyDocument`, or disallowed combinations such as `discovery: true` with
+`managed: true` — MUST fail with `ArgumentError` without falling back to the
+default. On reopen without an injected `LogRegistry`, omitted `logTrust`
+resolves to `{"managed": true}` before binding comparison: reopening a saved
+`{"managed": true}` document with omitted `logTrust` or explicit `managed: true`
+matches, while any mismatch — including reopening a saved non-managed `logTrust`
+with omitted `logTrust`, reopening a saved `{"managed": true}` document with a
+different explicit `logTrust`, or reopening a document saved without `logTrust`
+(created with an injected `LogRegistry`) using defaulted or explicit `logTrust`
+— MUST fail binding verification before any mutation. Checkpoint stores follow
+[12](12-configuration-loading.md#construction). All SDK networking uses the
+loaded transport settings. Public checks use a separate client without
+credentials; registry credentials never reach DNS, public JWKS, status, or log
+hosts, or redirects.
 
 The registry is trusted to allocate the domain and to sign publication with the
 entity key. Before completion, `Active` verifies that signed `ku` serves the
@@ -377,7 +408,7 @@ base64url; timestamps are RFC 3339 UTC.
 | `schemaVersion`, `phase` | `1`; `creation-pending`, `identity-known`, `issuance-accepted`, or `complete`. |
 | `registryUrl`, `organizationId`, `name` | Operation key. |
 | `registryApi` | `v1`. Absent in records written before `v2` support; read as `v1`. Another value is rejected. |
-| `governanceId`, `logTrust` | Resolved expected bindings, using 12's names. |
+| `governanceId`, `logTrust` | Resolved expected bindings, using 12's names (`{"managed": true}` when defaulted; omitted on new documents when `LogRegistry` is injected; preserved when reopening an existing document with an injected `LogRegistry`). |
 | `keySource`, `currentKeySource` | Non-secret provider reference; current reference after rotation if different. |
 | `initialPublicKey`, `currentPublicKey` | Initial JWK; current JWK after verified rotation if different. |
 | `creationInput` | Frozen Live request fields (05 wire names). |
@@ -467,6 +498,9 @@ the cross-SDK daily workflow. Server persistence proof stays in
 |---|---|
 | Name and hash vectors | Same bytes across bindings; no normalization. |
 | Configuration from file, environment, code; invalid provider or algorithm | Same bindings; fail before mutation; no fallback. |
+| Omitted `logTrust` without injected `LogRegistry`; reopen with omitted, `managed: true`, or conflicting policy | Defaults to `{"managed": true}` and persists it; matches omitted or `managed: true` on reopen; conflicting policy fails binding verification in either direction; loaders and core `IdentityManager` do not apply the default. |
+| Explicit empty `{}` or invalid `logTrust` (where distinguished from omission, including deployment files) without injected `LogRegistry` | `ArgumentError` before any registry call; never falls back to `managed: true`. |
+| Injected `LogRegistry` with omitted or invalid `logTrust`; reopen with and without injected `LogRegistry` | `logTrust` ignored and omitted on new documents; reopening a saved `logTrust` document with injected `LogRegistry` skips comparison and preserves saved `logTrust`; reopening an absent-`logTrust` document without injected `LogRegistry` fails binding verification. |
 | Configuration contains `dnsid.identity` (for example `DNSID_GOVERNANCE_ID` in the environment) | `ArgumentError` before any registry call. |
 | Wrong organization or onboarding not ready, including absent `gi` or `governance_domain` | Fail before create; not ready is resumable, not `UnsupportedRegistry`. |
 | Registry without the onboarding endpoint | `UnsupportedRegistry`; no mutation. |
