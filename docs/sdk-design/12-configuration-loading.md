@@ -154,6 +154,22 @@ path; it does not define allowed reference forms for ordinary AWS existing-key
 opens. Those opens remain subject to the stable-reference and binding rules
 above.
 
+AWS KMS providers MUST expose the unpadded base64url RFC 7638 SHA-256
+public-key thumbprint as the `KeyProvider` `kid` on public JWKs from
+`SigningKey()` and `JWK(kid)`, in `ListKeyIds()` and `GenerateKey()` results,
+and in any binding-returned signature metadata, and MUST accept that thumbprint
+`kid` in `JWK(kid)`, `SignKey(kid, payload)`, `Activate(kid)`, and
+`Supersede(kid)` while retaining canonical AWS KMS key identifiers (typically
+key ARNs) in persisted provider state and KMS API calls. Because related
+multi-Region keys share public key material, regional providers produce the
+same RFC 7638 thumbprint `kid`, MUST retain each region's canonical ARN in that
+regional provider's state, and MUST reject a mismatched `KeyId` returned by
+`GetPublicKey`. Loading persisted state with duplicate canonical KMS keys,
+loading or generating distinct KMS keys that expose duplicate public key
+material, returning an already-tracked key from key creation, or receiving an
+unexpected key identifier in a `Sign` response MUST fail closed without
+mutating provider state or caches or scheduling deletion of a tracked key.
+
 The [AWS lifecycle acceptance cases](#aws-kms-lifecycle-acceptance-cases)
 enumerate these common requirements using immutable key ARNs and the selected
 supported algorithm; they do not restrict AWS to Ed25519.
