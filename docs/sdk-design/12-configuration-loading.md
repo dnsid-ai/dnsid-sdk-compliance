@@ -141,6 +141,18 @@ as an [open question in 08](08-open-questions.md#startup-identity-discovery-publ
 
 #### AWS KMS
 
+The AWS KMS provider MUST use the RFC 7638 SHA-256 thumbprint of the public
+JWK, encoded as unpadded base64url, as the public `KeyProvider` `kid`. This
+applies to JWKs from `SigningKey()` and `JWK(kid)`, IDs returned by
+`GenerateKey()` and `ListKeyIds()`, and any signature metadata that includes
+a `kid`. Callers use that same thumbprint for `JWK(kid)`,
+`SignKey(kid, payload)`, `Activate(kid)`, and `Supersede(kid)`.
+
+The provider resolves the thumbprint to the canonical KMS key identifier.
+AWS API calls, `keyRef`, and persisted provider state use KMS identifiers,
+not thumbprints. Related multi-Region keys share public key material and
+therefore the same `kid`. Each regional provider uses its own key ARN.
+
 AWS initial creation uses the common
 [KMS-first operational key creation contract](01-core-identity-manager.md#kms-first-operational-key-creation),
 including validation of the requested resource, algorithm, readiness, and public
@@ -561,7 +573,8 @@ verify` reads; there are no SDK-local aliases.
 
 These are acceptance requirements, not executable coverage or release claims.
 They apply the [common KMS-first contract](01-core-identity-manager.md#kms-first-operational-key-creation)
-with AWS-native immutable key ARNs and the selected supported algorithm.
+with immutable key ARNs for AWS resources and [thumbprint IDs](#aws-kms)
+for public keys under the selected supported algorithm.
 Managed-rotation cases belong to the existing orchestration, not a new
 provider-owned persistence mechanism. The reference-only restart case asserts
 local provider behavior, not identity continuity or authorization for application
