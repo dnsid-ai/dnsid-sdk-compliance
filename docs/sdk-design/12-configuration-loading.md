@@ -81,8 +81,7 @@ configuration.
 
 `cliDirectory` takes precedence over `keyStorePath` when both are supplied, as
 under `dnsid local run`. These file inputs cannot combine with cloud selection or
-`keyRef`. `entityKeyPath` independently supplies an entity provider;
-Foundry create does not load an entity private key.
+`keyRef`. `entityKeyPath` independently supplies an entity provider.
 
 ### Operational Key Source Selection
 
@@ -96,9 +95,6 @@ Foundry create does not load an entity private key.
   algorithms before opening a key or registration. Settings include non-secret region,
   project/location, vault URL, or credential references; credentials come from
   ambient chains or referenced sources, never raw secrets/private JWKs in the file.
-- Foundry create uses the provider's signing key. If `ListKeyIds()` is empty,
-  `Create` returns `KEY_MISSING`; it never generates, provisions, or selects a key.
-  A binding conflict is a typed error, never a reason to generate.
 - Injected `keyProvider` wins; displaced source settings/packages are not resolved.
   Otherwise an unavailable provider returns `ArgumentError` naming the provider
   and install/build remedy before discovery or mutations, without file fallback.
@@ -110,10 +106,9 @@ signer. Local-to-cloud transition requires explicit authorized
 [key rotation](01-core-identity-manager.md#operational-key-rotation) using the old provider.
 Before enabling application signing for an established identity, the setup/recovery
 boundary MUST validate the opened provider's `SigningKey()` against the saved
-binding or a successor authorized by fresh verified lifecycle evidence. Foundry
-create owns this check under [13](13-known-foundry.md#completed-operation-resume);
-callers using low-level
-construction own the equivalent check. `Construct` only opens/wires dependencies;
+binding or a successor authorized by fresh verified lifecycle evidence.
+Callers using low-level construction own this check.
+`Construct` only opens and wires dependencies;
 it does not establish identity continuity. Missing or conflicting evidence fails
 closed. First setup instead persists the initial public binding before registration.
 
@@ -463,12 +458,6 @@ Explicit caller credentials take precedence. The constructor applies the
 when `registryUrl` is absent and `api` is `v1`. Explicit code options take
 precedence over loaded values for `api`, as for `registryUrl`.
 
-## Foundry Create Composition
-
-[Foundry](13-known-foundry.md#configuration-and-trust) owns its configuration
-and calls `LoadDocument` for the DNSid sections. DNSid loaders reject a
-top-level `foundry` member. Neither `LoadedConfig` nor `Merge` carries it.
-
 ## Convenience Constructors
 
 Bindings MAY offer one-call identity-manager constructors. Each MUST be
@@ -548,15 +537,11 @@ verify` reads; there are no SDK-local aliases.
 | Caller injects a provider while file selects an unavailable provider | Injected provider wins; displaced provider package is not loaded. |
 | CLI source selects local files; a later source selects cloud | Replace all operational source fields; retain any independent `entityKeyPath`. |
 | Invalid/conflicting key selection or unsupported algorithm | Reject invalid settings before mutation. |
-| Foundry create opens an empty provider | `KEY_MISSING`; no key generated or selected. |
-| Foundry create opens a key conflicting with saved state | Typed binding error; no generation or replacement. |
 | Construction uses local key files | Emit the production-safety warning. |
 | Existing identity changes provider/key through configuration alone, including a selected key conflicting with an existing verified `ku` publication | Binding error at setup/recovery before application signing; explicit authorized rotation required, never implicit import or key replacement, even if local provider open succeeds. |
 | File and `LoadDocument` receive the same DNSid object | Same partial result, including omitted `logTrust` and explicit `trustedEntities: []`; no defaults or provider lookup. |
-| Either loader receives `foundry`, a misspelled nested member, a wrong type or a non-object root | Reject the input. For equivalent decoded inputs, report the same error category and field path. |
+| Either loader receives an unknown top-level section, a misspelled nested member, a wrong type or a non-object root | Reject the input. For equivalent decoded inputs, report the same error category and field path. |
 | `LoadDocument` receives a source label naming a nonexistent file | Validate the object without opening the path or modifying the caller's input. |
-| Foundry create uses local key files | Emit the production-safety warning; private key files remain separate from recovery data. |
-| Foundry setup supplies expected GI but no ordinary selectors | Use named Live creation; compare GI with onboarding; no sandbox or root fallback. |
 | Same merged config reaches setup from file or environment plus code overlay | Same registry endpoint, transport, explicit trust, and setup behavior; no environment re-read overrides a file. |
 | Invalid `dnsid` config together with a `policyUrl` | Construction fails with `ArgumentError` without fetching the policy. |
 | Any constructor invoked with environment variables or files present | Constructor reads neither. |

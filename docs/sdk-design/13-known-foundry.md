@@ -1,5 +1,11 @@
 # Known Foundry Create
 
+> **Migration note:** This document records the legacy DNSid workflow.
+> It adds no DNSid conformance requirements. The
+> [Known SDK design](https://github.com/known-systems/known-sdk-compliance/blob/ac096975d66bd0f5d5bc8c25e533ddef045f3561/docs/known-sdk-design/README.md#foundry-migration)
+> governs Foundry configuration, workflows and acceptance. Use that specification
+> for new work. Keep this reference until the legacy modules are removed.
+
 > **Product profile.** Known Foundry is Identity Digital's hosted agent-identity
 > product. `create(name)` works only against the Identity Digital registry with
 > Foundry named create enabled. It is not part of the DNSid protocol, and other
@@ -36,10 +42,8 @@ Low-level registry and signing APIs stay available.
 
 ## Module Placement
 
-Known ships Foundry in a separate module. DNSid core, the registry client
-and configuration loading never import it. Known owns `FoundryConfig` and
-composes it with DNSid's public `LoadedConfig`.
-Each binding's module path and call are recorded in its
+The legacy SDKs isolate Foundry from core and the registry client.
+The historical module paths and calls are recorded in the
 [implementation tracker](implementations/).
 
 The module holds the facade, handle, store, and Foundry-specific errors. It must
@@ -64,8 +68,7 @@ TYPE FoundryIdentity
 END
 ```
 
-The facade loads [Foundry configuration](#configuration-and-trust),
-so an application needs one import and one `create(name)` call. Explicit dependency
+The legacy facade loads configuration so the application needs one import and one `create(name)` call. Explicit dependency
 injection uses the same implementation.
 
 `Create` validates configuration, resolves the organization, obtains the signing key,
@@ -139,42 +142,8 @@ needs an agreed server rule and shared vectors.
 
 ## Configuration and Trust
 
-Known validates the optional top-level `foundry` object. Its only members
-are optional strings `organizationId` and `governanceId`. Neither has an
-environment variable. A code overlay replaces only the
-expectations it supplies. Reject unknown members and wrong types.
-Pass every other section to [LoadDocument](12-configuration-loading.md#load-document)
-and use DNSid's [Merge](12-configuration-loading.md#merge) for those sections.
-Reject `dnsid.identity` from any source before a registry call.
-
-The facade, injected client and CLI use the same merged configuration,
-separate credentials and a default or injected store. Build the registry
-client from the loaded registry and transport settings without reading the
-environment again. Loading never discovers accounts or provisions keys.
-
-For Foundry create, a file can add:
-
-```json
-{
-  "dnsid": { "verification": { "dnssecMode": "required" } },
-  "logTrust": { "managed": true },
-  "registry": { "registryUrl": "https://registry.example" },
-  "foundry": {
-    "organizationId": "11111111-1111-4111-8111-111111111111",
-    "governanceId": "acme.example"
-  },
-  "keySource": {
-    "provider": "aws-kms",
-    "keyRef": "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111",
-    "settings": { "region": "us-east-1" }
-  }
-}
-```
-
-This is illustrative, not a service preset. The Live adapter requires an Ed25519
-key. `foundry` members are optional expectations, not selectors; the server
-allocates the domain. Credentials and state-store locations are supplied separately.
-
+The [historical loader](https://github.com/dnsid-ai/dnsid-sdk-compliance/blob/9c4c4d99c621397cc7cfb43c2b839a625407083b/docs/sdk-design/12-configuration-loading.md#foundry-create-composition)
+provided the optional organization ID and GI expectations.
 `Create` reads the organization ID and GI from authenticated onboarding
 ([05](05-transport-and-registry.md#account-binding-discovery)) and compares them
 with configured and saved values before any mutation: the organization ID
