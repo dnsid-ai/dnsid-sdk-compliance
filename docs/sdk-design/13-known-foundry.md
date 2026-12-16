@@ -36,9 +36,9 @@ Low-level registry and signing APIs stay available.
 
 ## Module Placement
 
-Each binding ships Foundry create in its own module. Core, the registry client,
-and configuration loading never import it. `FoundryConfig` is a plain data type
-owned by the configuration loader; the Foundry module imports and validates it.
+Known ships Foundry in a separate module. DNSid core, the registry client
+and configuration loading never import it. Known owns `FoundryConfig` and
+composes it with DNSid's public `LoadedConfig`.
 Each binding's module path and call are recorded in its
 [implementation tracker](implementations/).
 
@@ -64,7 +64,7 @@ TYPE FoundryIdentity
 END
 ```
 
-The configured facade loads configuration under [12](12-configuration-loading.md),
+The facade loads [Foundry configuration](#configuration-and-trust),
 so an application needs one import and one `create(name)` call. Explicit dependency
 injection uses the same implementation.
 
@@ -139,9 +139,43 @@ needs an agreed server rule and shared vectors.
 
 ## Configuration and Trust
 
-`LoadedConfig.foundry` holds the optional `organizationId` and `governanceId`
-expectations ([`FoundryConfig` in 12](12-configuration-loading.md#loaded-configuration)). `Create` reads the
-organization ID and GI from authenticated onboarding
+Known validates the optional top-level `foundry` object. Its only members
+are optional strings `organizationId` and `governanceId`. Neither has an
+environment variable. A code overlay replaces only the
+expectations it supplies. Reject unknown members and wrong types.
+Pass every other section to [LoadDocument](12-configuration-loading.md#load-document)
+and use DNSid's [Merge](12-configuration-loading.md#merge) for those sections.
+Reject `dnsid.identity` from any source before a registry call.
+
+The facade, injected client and CLI use the same merged configuration,
+separate credentials and a default or injected store. Build the registry
+client from the loaded registry and transport settings without reading the
+environment again. Loading never discovers accounts or provisions keys.
+
+For Foundry create, a file can add:
+
+```json
+{
+  "dnsid": { "verification": { "dnssecMode": "required" } },
+  "logTrust": { "managed": true },
+  "registry": { "registryUrl": "https://registry.example" },
+  "foundry": {
+    "organizationId": "11111111-1111-4111-8111-111111111111",
+    "governanceId": "acme.example"
+  },
+  "keySource": {
+    "provider": "aws-kms",
+    "keyRef": "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111",
+    "settings": { "region": "us-east-1" }
+  }
+}
+```
+
+This is illustrative, not a service preset. The Live adapter requires an Ed25519
+key. `foundry` members are optional expectations, not selectors; the server
+allocates the domain. Credentials and state-store locations are supplied separately.
+
+`Create` reads the organization ID and GI from authenticated onboarding
 ([05](05-transport-and-registry.md#account-binding-discovery)) and compares them
 with configured and saved values before any mutation: the organization ID
 byte-exact, and the GI as a normalized domain under 05. Never select named

@@ -42,7 +42,7 @@ The documents are organized by SDK responsibility:
 | [09-oidc-federation.md](09-oidc-federation.md) | OIDC federation profile for JWT Bearer assertions, token exchange, and token verification using DNSid identities. |
 | [10-web-bot-auth.md](10-web-bot-auth.md) | Web Bot Auth request signing and verification, with signed-directory serving and verification, using RFC 9421 primitives and DNSid identity binding. |
 | [11-c2sp-tlog-binding.md](11-c2sp-tlog-binding.md) | C2SP transparency-log binding: references, envelopes, split signing, prepared submission, tiled-log verification, policy, witnesses, and completeness. |
-| [12-configuration-loading.md](12-configuration-loading.md) | Configuration sources: environment variable schema, deployment file, merge rule, and convenience constructors. Loaders parse; constructors default. |
+| [12-configuration-loading.md](12-configuration-loading.md) | Configuration sources: environment variable schema, deployment file, [LoadDocument](12-configuration-loading.md#load-document), merge rule, and convenience constructors. Loaders parse; constructors default. |
 | [13-known-foundry.md](13-known-foundry.md) | Known Foundry (Identity Digital product profile, separate module): Create/Active handle, named Live/pool registration, durable proof/issuance recovery, CLI contract, and public readiness. |
 | [14-rfc9449-dpop.md](14-rfc9449-dpop.md) | Initial draft: RFC 9449 proof creation and verification, existing key/JOSE support, OAuth token binding, nonce/replay policy, and open decisions. No implementation claim. |
 | [conformance/](conformance/) | Language-neutral RFC 9421 signature-base, lifecycle reducer, snapshot, and binding-selection vectors shared by SDK implementations. |
@@ -299,7 +299,7 @@ DNSid core does not depend on any application authentication profile.
   -> 11 log-trust factories
 
 13 Known Foundry Create/Active (separate module)
-  -> 12 loaded configuration and provider selection
+  -> 12 LoadDocument, Merge and provider selection; Known owns FoundryConfig
   -> 05 named Live registration and publication
   -> 11 resumable managed issuance
   -> shared key and durable storage interfaces
