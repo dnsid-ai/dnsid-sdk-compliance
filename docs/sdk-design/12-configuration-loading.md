@@ -43,13 +43,7 @@ TYPE LoadedConfig
   dnsid?: DnsidConfig               // partial; sections and fields present only when sourced
   logTrust?: LogTrust               // atomic section, see below
   registry?: RegistryConfig         // partial
-  foundry?: FoundryConfig           // partial Known Foundry expectations (13); not core identity or acceptance
   keySource?: KeySource
-END
-
-TYPE FoundryConfig                 // consumed only by Known Foundry create (13)
-  organizationId?: string           // expected registry account ID
-  governanceId?: string             // expected governance domain (gi)
 END
 
 TYPE LogTrust
@@ -87,8 +81,7 @@ configuration.
 
 `cliDirectory` takes precedence over `keyStorePath` when both are supplied, as
 under `dnsid local run`. These file inputs cannot combine with cloud selection or
-`keyRef`. `entityKeyPath` independently supplies an entity provider;
-Foundry create does not load an entity private key.
+`keyRef`. `entityKeyPath` independently supplies an entity provider.
 
 ### Operational Key Source Selection
 
@@ -102,9 +95,6 @@ Foundry create does not load an entity private key.
   algorithms before opening a key or registration. Settings include non-secret region,
   project/location, vault URL, or credential references; credentials come from
   ambient chains or referenced sources, never raw secrets/private JWKs in the file.
-- Foundry create uses the provider's signing key. If `ListKeyIds()` is empty,
-  `Create` returns `KEY_MISSING`; it never generates, provisions, or selects a key.
-  A binding conflict is a typed error, never a reason to generate.
 - Injected `keyProvider` wins; displaced source settings/packages are not resolved.
   Otherwise an unavailable provider returns `ArgumentError` naming the provider
   and install/build remedy before discovery or mutations, without file fallback.
@@ -116,10 +106,9 @@ signer. Local-to-cloud transition requires explicit authorized
 [key rotation](01-core-identity-manager.md#operational-key-rotation) using the old provider.
 Before enabling application signing for an established identity, the setup/recovery
 boundary MUST validate the opened provider's `SigningKey()` against the saved
-binding or a successor authorized by fresh verified lifecycle evidence. Foundry
-create owns this check under [13](13-known-foundry.md#completed-operation-resume);
-callers using low-level
-construction own the equivalent check. `Construct` only opens/wires dependencies;
+binding or a successor authorized by fresh verified lifecycle evidence.
+Callers using low-level construction own this check.
+`Construct` only opens and wires dependencies;
 it does not establish identity continuity. Missing or conflicting evidence fails
 closed. First setup instead persists the initial public binding before registration.
 
@@ -256,12 +245,9 @@ rejected.
 
 Configuration fields without a variable (`policyFlags`, `maxKeyAge`,
 `statusCheckInterval`, `trustedEntities`, `logTrust.discovery`, `logTrust.managed`,
-`keySource.entityKeyPath`, `foundry.organizationId`, `foundry.governanceId`, and all
-profile settings) are set through the deployment file or the code overlay.
-Foundry create rejects configuration that contains `dnsid.identity`, including
-`DNSID_DOMAIN` or `DNSID_GOVERNANCE_ID` from the environment, before any registry
-call. Foundry's expected GI is `foundry.governanceId`. Add a variable here when a consumer needs one; do not add
-binding-local names.
+`keySource.entityKeyPath`, and all profile settings) are set through the
+deployment file or the code overlay. Add a variable here when a consumer
+needs one; do not add binding-local names.
 
 Variables that deployment tooling exports for the hosted application
 (`DNSID_PUBLIC_URL`, `DNSID_AGENT_NAME`, `DNSID_AGENT_PORT`,
@@ -272,9 +258,8 @@ consumers SHOULD emit `DNSID_REGISTRY_URL`, not only the CLI's `DNSID_SERVER`.
 ### Deployment File
 
 The deployment file encodes `LoadedConfig`, including non-secret key-source settings,
-never credentials/private material. Each section maps to its owning type;
-`foundry` is consumed only by [Foundry create](13-known-foundry.md),
-not core identity construction or counterparty policy.
+never credentials or private material. DNSid accepts only its own sections.
+Applications that own additional sections use [LoadDocument](#load-document).
 
 ```json
 {
@@ -289,7 +274,6 @@ not core identity construction or counterparty policy.
 | `dnsid` | `DnsidConfig`, validated by the `IdentityManager` constructor. |
 | `logTrust` | `LogTrust`; exactly one of `discovery: true`, `managed: true`, `profiles` (inline array of documents), or `policyUrl`, or `managed: true` together with `profiles`. `policyDocument` has no file member; supply it through `DNSID_LOG_POLICY_FILE` or code. |
 | `registry` | `RegistryConfig`, validated by the `RegistryClient` constructor. |
-| `foundry` | `FoundryConfig`, a plain data type owned by this loader; the loader checks members and types, and the [Foundry module](13-known-foundry.md#configuration-and-trust) validates and resolves values. |
 | `keySource` | `KeySource`; availability and provider settings validated by the selected factory. |
 
 Discovery trusts the advertised HTTPS endpoint to select current log, witness,
@@ -319,29 +303,6 @@ capacity by introducing new logs. In both configurations, private-host allowance
 permit requests to counterparty-selected paths and ports on matching hosts
 before entity acceptance. See [Advertised-Log Trust](11-c2sp-tlog-binding.md#advertised-log-trust).
 
-For Foundry create, a file can add:
-
-```json
-{
-  "dnsid": { "verification": { "dnssecMode": "required" } },
-  "logTrust": { "managed": true },
-  "registry": { "registryUrl": "https://registry.example" },
-  "foundry": {
-    "organizationId": "11111111-1111-4111-8111-111111111111",
-    "governanceId": "acme.example"
-  },
-  "keySource": {
-    "provider": "aws-kms",
-    "keyRef": "arn:aws:kms:us-east-1:111122223333:key/11111111-1111-4111-8111-111111111111",
-    "settings": { "region": "us-east-1" }
-  }
-}
-```
-
-This is illustrative, not a service preset. The Live adapter requires an Ed25519
-key. `foundry` members are optional expectations, not selectors; the server
-allocates the domain. Credentials and state-store locations are supplied separately.
-
 The file loader MUST reject unknown members and mistyped values, and SHOULD
 reject duplicate members where the platform parser makes that available.
 Profile settings (`jose`, `oidc`, `webBotAuth`, `httpMessageSignatures`) are
@@ -351,6 +312,33 @@ Checkpoint-store paths, initialization flags, and recovery settings are not
 `LogTrust` members or SDK environment variables. A binding MUST NOT add local
 loader names for them. Unknown environment variables still follow the ignore
 rule above; unknown deployment-file members are rejected.
+
+### Load Document
+
+```
+FUNCTION LoadDocument(document: JSON object, source?: string) -> LoadedConfig
+```
+
+Each binding MUST expose this operation in its public configuration API.
+`document` is the decoded deployment object, not a file path, a serialized
+string, or a trusted code overlay. The optional source label identifies the
+input in diagnostics. It never authorizes a file read or changes path resolution.
+
+`LoadFile(path)` reads and decodes the file, then applies the same schema and
+validation as `LoadDocument`. Both MUST reject a non-object root, unknown
+members and wrong types. For the same decoded input, both return the same
+partial configuration or the same error category and field path. File I/O,
+JSON syntax and duplicate detection belong to decoding. Callers decoding
+their own documents SHOULD reject duplicates before a map can hide them.
+
+`LoadDocument` MUST NOT mutate its input, read files or environment variables,
+resolve providers, access the network, or apply constructor defaults. Preserve
+the same field presence as file loading, including explicit empty lists and
+invalid trust selections. Leave construction checks at construction.
+
+An application may validate its own top-level section and pass a copy of the
+remaining object to `LoadDocument`. Never filter the input to a list of known
+DNSid fields: doing so would silently discard misspelled settings.
 
 ## Merge
 
@@ -470,15 +458,6 @@ Explicit caller credentials take precedence. The constructor applies the
 when `registryUrl` is absent and `api` is `v1`. Explicit code options take
 precedence over loaded values for `api`, as for `registryUrl`.
 
-## Foundry Create Composition
-
-[Foundry Create/Active](13-known-foundry.md) lives in its own module and uses the merged `LoadedConfig`,
-separate credentials, and a default or injected store. The one-argument facade,
-explicit injection, and the CLI use the same composition. Build the registry client
-from `loaded.registry`, credentials, and transport settings; do not re-read the
-environment. Account discovery, key provisioning, and registration happen in
-`Create`, never in the loader or `Construct`.
-
 ## Convenience Constructors
 
 Bindings MAY offer one-call identity-manager constructors. Each MUST be
@@ -558,13 +537,11 @@ verify` reads; there are no SDK-local aliases.
 | Caller injects a provider while file selects an unavailable provider | Injected provider wins; displaced provider package is not loaded. |
 | CLI source selects local files; a later source selects cloud | Replace all operational source fields; retain any independent `entityKeyPath`. |
 | Invalid/conflicting key selection or unsupported algorithm | Reject invalid settings before mutation. |
-| Foundry create opens an empty provider | `KEY_MISSING`; no key generated or selected. |
-| Foundry create opens a key conflicting with saved state | Typed binding error; no generation or replacement. |
 | Construction uses local key files | Emit the production-safety warning. |
 | Existing identity changes provider/key through configuration alone, including a selected key conflicting with an existing verified `ku` publication | Binding error at setup/recovery before application signing; explicit authorized rotation required, never implicit import or key replacement, even if local provider open succeeds. |
-| File/code supplies `foundry` | Preserve only supplied setup fields; identity-manager construction does not infer identity or acceptance from them. |
-| Foundry create uses local key files | Emit the production-safety warning; private key files remain separate from recovery data. |
-| Foundry setup supplies expected GI but no ordinary selectors | Use named Live creation; compare GI with onboarding; no sandbox or root fallback. |
+| File and `LoadDocument` receive the same DNSid object | Same partial result, including omitted `logTrust` and explicit `trustedEntities: []`; no defaults or provider lookup. |
+| Either loader receives an unknown top-level section, a misspelled nested member, a wrong type or a non-object root | Reject the input. For equivalent decoded inputs, report the same error category and field path. |
+| `LoadDocument` receives a source label naming a nonexistent file | Validate the object without opening the path or modifying the caller's input. |
 | Same merged config reaches setup from file or environment plus code overlay | Same registry endpoint, transport, explicit trust, and setup behavior; no environment re-read overrides a file. |
 | Invalid `dnsid` config together with a `policyUrl` | Construction fails with `ArgumentError` without fetching the policy. |
 | Any constructor invoked with environment variables or files present | Constructor reads neither. |
