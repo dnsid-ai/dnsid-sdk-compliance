@@ -169,11 +169,11 @@ func runPrecedence(t *testing.T, req precedenceRequest) map[string]any {
 		once: map[string]*sync.Once{"identity": {}, "status": {}}, statusStarted: make(chan struct{}), cleanup: make(chan struct{}),
 		olderStarted: make(chan struct{}), olderRelease: make(chan struct{})}
 	defer close(c.cleanup)
-	operational, entity := GenerateES256KeyProvider(), GenerateES256KeyProvider()
+	operational, entity, master := GenerateES256KeyProvider(), GenerateES256KeyProvider(), GenerateES256KeyProvider()
 	publisher, err := NewIdentityManager(Config{Identity: &IdentityConfig{
 		Domain: domain, GovernanceID: domain, LogRef: "testlog:precedence", MaxKeyAge: "24h",
 		StatusURL: "https://" + domain + "/status", KeyURL: "https://" + domain + "/ku", EntityKeyURL: "https://" + domain + "/ek",
-	}}, operational, WithEntityKeyProvider(entity))
+	}}, operational, WithEntityKeyProvider(entity), WithMasterKeyProvider(master))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,11 @@ func runPrecedence(t *testing.T, req precedenceRequest) map[string]any {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ek, err := json.Marshal(mustJWKSet(t, entity.JWK()))
+	entityKeySet := publisher.GetEntityKeySet()
+	if entityKeySet == nil {
+		t.Fatal("publisher entity key set is unavailable")
+	}
+	ek, err := json.Marshal(entityKeySet.Raw())
 	if err != nil {
 		t.Fatal(err)
 	}

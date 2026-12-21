@@ -21,6 +21,9 @@ name: SDK Compliance (reusable)
 #         ref: ${{ github.event.pull_request.head.sha }}
 #         base-ref: ${{ github.event.pull_request.base.sha }}
 #         pr-number: ${{ github.event.pull_request.number }}
+#         # Optional: run this repo's harness/fixtures at a specific branch, tag or commit.
+#         # Usually the same commit as the @<sha> pin above; omit for the default branch.
+#         compliance-ref: <dnsid-sdk-compliance commit>
 
 on:
   workflow_call:
@@ -48,6 +51,11 @@ on:
         required: false
         type: string
         default: ""
+      compliance-ref:
+        description: "dnsid-sdk-compliance branch, tag or commit whose harness and fixtures to run; omit for the default branch"
+        required: false
+        type: string
+        default: ""
 
 jobs:
   compliance:
@@ -62,6 +70,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: dnsid-ai/dnsid-sdk-compliance
+          ref: ${{ inputs.compliance-ref }}
           persist-credentials: false
 
       - name: Check out SDK (head)
@@ -265,6 +274,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: dnsid-ai/dnsid-sdk-compliance
+          ref: ${{ inputs.compliance-ref }}
           persist-credentials: false
 
       - name: Check out SDK (head)

@@ -77,7 +77,8 @@ type request struct {
 	SignatureInput                                string             `json:"signature_input"`
 	Label                                         string             `json:"label"`
 	Config                                        txtRecordConfig    `json:"config"`
-	EntityKey                                     fixtureKey         `json:"entityKey"`
+	EntitySigningKey                              fixtureKey         `json:"entitySigningKey"`
+	EntityMasterKey                               fixtureKey         `json:"entityMasterKey"`
 	OperationalKey                                fixtureKey         `json:"operationalKey"`
 	SameKey                                       bool               `json:"sameKey"`
 	Key                                           fixtureKey         `json:"key"`
@@ -223,19 +224,27 @@ func parseJWK(raw json.RawMessage) (*dnsid.JWK, error) {
 func handleCreateTXTRecord(req request) map[string]any {
 	operationalFixture := req.OperationalKey
 	if req.SameKey {
-		operationalFixture = req.EntityKey
+		operationalFixture = req.EntitySigningKey
 	}
 	operational, err := newFixtureKeyProvider(operationalFixture)
 	if err != nil {
 		return errJSON(err)
 	}
-	var entity *fixtureKeyProvider
-	if req.EntityKey.Seed != "" {
-		entity, err = newFixtureKeyProvider(req.EntityKey)
+	var entitySigningKey *fixtureKeyProvider
+	if req.EntitySigningKey.Seed != "" {
+		entitySigningKey, err = newFixtureKeyProvider(req.EntitySigningKey)
 		if err != nil {
 			return errJSON(err)
 		}
 	}
+	var entityMasterKey *fixtureKeyProvider
+	if req.EntityMasterKey.Seed != "" {
+		entityMasterKey, err = newFixtureKeyProvider(req.EntityMasterKey)
+		if err != nil {
+			return errJSON(err)
+		}
+	}
+
 	flags := []dnsid.PolicyFlag{}
 	for _, flag := range strings.Split(req.Config.PolicyFlags, ",") {
 		if flag != "" {
@@ -243,8 +252,11 @@ func handleCreateTXTRecord(req request) map[string]any {
 		}
 	}
 	options := []dnsid.IdentityManagerOption{}
-	if entity != nil {
-		options = append(options, dnsid.WithEntityKeyProvider(entity))
+	if entitySigningKey != nil {
+		options = append(options, dnsid.WithEntityKeyProvider(entitySigningKey))
+	}
+	if entityMasterKey != nil {
+		options = append(options, dnsid.WithMasterKeyProvider(entityMasterKey))
 	}
 	manager, err := newLocalIdentityManager(req.Config, flags, operational, options)
 	if err != nil {
@@ -254,18 +266,21 @@ func handleCreateTXTRecord(req request) map[string]any {
 	if err != nil {
 		return errJSON(err)
 	}
-	signature, err := base64.RawURLEncoding.DecodeString(record.Signature)
+
+	signature, err := base64.RawURLEncoding.DecodeString(strings.Split(record.Signature, ":")[0])
 	if err != nil {
-		return errJSON(err)
+		return errJSON(fmt.Errorf("failed to decode base64 signature - %w; signature : %v", err, record.Signature))
 	}
-	entityValid := ed25519.Verify(entity.private.Public().(ed25519.PublicKey), entity.signedPayload, signature)
-	operationalValid := ed25519.Verify(operational.private.Public().(ed25519.PublicKey), entity.signedPayload, signature)
+	entityKeyset := manager.GetEntityKeySet()
+	entityValid := dnsid.VerifyRecordSignatureWithJWKS(record, entityKeyset.Raw()) == nil
+
+	operationalValid := ed25519.Verify(operational.private.Public().(ed25519.PublicKey), entitySigningKey.signedPayload, signature)
 	source := "other"
-	if entity.signCalls == 1 && operational.signCalls == 0 {
+	if entitySigningKey.signCalls == 1 && operational.signCalls == 0 {
 		source = "entity"
 	}
 	return map[string]any{
-		"ok": true, "record": recordJSON(record), "signedPayload": string(entity.signedPayload),
+		"ok": true, "record": recordJSON(record), "signedPayload": string(entitySigningKey.signedPayload),
 		"signatureSource": source, "signatureVerified": entityValid && !operationalValid,
 	}
 }
