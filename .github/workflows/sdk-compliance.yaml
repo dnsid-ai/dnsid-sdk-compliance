@@ -21,6 +21,9 @@ name: SDK Compliance (reusable)
 #         ref: ${{ github.event.pull_request.head.sha }}
 #         base-ref: ${{ github.event.pull_request.base.sha }}
 #         pr-number: ${{ github.event.pull_request.number }}
+#         # Optional: run this repo's harness/fixtures at a specific branch, tag or commit.
+#         # Usually the same commit as the @<sha> pin above; omit for the default branch.
+#         compliance-ref: <dnsid-sdk-compliance commit>
 
 on:
   workflow_call:
@@ -48,6 +51,11 @@ on:
         required: false
         type: string
         default: ""
+      compliance-ref:
+        description: "dnsid-sdk-compliance branch, tag or commit whose harness and fixtures to run; omit for the default branch"
+        required: false
+        type: string
+        default: ""
 
 jobs:
   compliance:
@@ -62,6 +70,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: dnsid-ai/dnsid-sdk-compliance
+          ref: ${{ inputs.compliance-ref }}
           persist-credentials: false
 
       - name: Check out SDK (head)
@@ -100,16 +109,29 @@ jobs:
       - name: Run suite (head)
         run: ci/run-one.sh "${{ inputs.sdk }}" "$GITHUB_WORKSPACE/sdk-head" report-head.md
 
+      # The base may predate SDK APIs the current harness and shims need (e.g. a PR
+      # that adds the API the shim now calls), so it may not build. Then there is no
+      # baseline to ratchet against and the gate requires zero failures on head.
       - name: Run suite (base)
+        id: base_suite
         if: inputs.base-ref != ''
+        continue-on-error: true
         run: ci/run-one.sh "${{ inputs.sdk }}" "$GITHUB_WORKSPACE/sdk-base" report-base.md
 
       - name: Gate and summarize
         id: compliance_summary
         env:
           SDK: ${{ inputs.sdk }}
+          BASE_OUTCOME: ${{ steps.base_suite.outcome }}
         run: |
           set -euo pipefail
+
+          base_unavailable=false
+          if [ "$BASE_OUTCOME" = failure ]; then
+            base_unavailable=true
+            rm -f report-base.md
+            echo "::warning::dnsid-$SDK base could not run against this harness (see 'Run suite (base)'); gating head strictly with zero failures allowed"
+          fi
 
           # Pull "<pass> <rej> <xfail> <fail> <total> <missing>" from a report row:
           # | <sdk> | pass | rej | xfail | fail | total | compliance | missing |
@@ -135,6 +157,12 @@ jobs:
             echo "|-----|-----------|------|----------------------|------------|------|---------|"
             echo "| PR/head | $head_ok/$total ($head_pct%) | $head_pass | $head_rej | $head_xfail | $head_fail | $head_missing |"
           } > summary.md
+          if [ "$base_unavailable" = true ]; then
+            {
+              echo
+              echo "Base could not run against this harness (for example, it predates SDK APIs the shims now use), so head is gated with zero failures allowed."
+            } >> summary.md
+          fi
 
           regressed=false
           strict_fail=false
@@ -265,6 +293,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: dnsid-ai/dnsid-sdk-compliance
+          ref: ${{ inputs.compliance-ref }}
           persist-credentials: false
 
       - name: Check out SDK (head)
