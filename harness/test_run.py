@@ -28,7 +28,7 @@ class RunnerTests(unittest.TestCase):
                 for case, result in zip(cases, results, strict=True)]
         return render_report([sdk], [suite], rows)
 
-    def gate(self, head, base=None, sdk="go"):
+    def gate(self, head, base=None, sdk="go", base_outcome=None):
         workflow = yaml.safe_load((ROOT / ".github/workflows/sdk-compliance.yaml").read_text())
         script = next(s["run"] for s in workflow["jobs"]["compliance"]["steps"]
                       if s.get("id") == "compliance_summary")
@@ -40,7 +40,8 @@ class RunnerTests(unittest.TestCase):
             subprocess.run(
                 ["bash", "-c", script], cwd=root, check=True, capture_output=True, text=True,
                 env={**os.environ, "SDK": sdk, "GITHUB_STEP_SUMMARY": str(root / "summary"),
-                     "GITHUB_OUTPUT": str(root / "outputs")},
+                     "GITHUB_OUTPUT": str(root / "outputs"),
+                     "BASE_OUTCOME": base_outcome or ("success" if base is not None else "")},
             )
             return (root / "outputs").read_text(), (root / "summary.md").read_text()
 
@@ -141,6 +142,19 @@ class RunnerTests(unittest.TestCase):
                     self.assertIn("do not count as compliant", summary)
                     if base:
                         self.assertLess(summary.index("| Base |"), summary.index("Missing capabilities"))
+
+    def test_ci_gate_is_strict_when_base_suite_fails(self):
+        case = {"id": "wba-verify-test", "op": "wba_verify_request",
+                "expect": {"ok": False, "error": "ConformanceError"}}
+        for failure in (False, True):
+            with self.subTest(failure=failure):
+                head = self.report([case], [{"ok": True} if failure else MISSING])
+                # A stale base report (same failure) must not mask head failures.
+                outputs, summary = self.gate(head, head, base_outcome="failure")
+                self.assertIn("regressed=false", outputs)
+                self.assertIn("strict_fail=" + str(failure).lower(), outputs)
+                self.assertNotIn("| Base |", summary)
+                self.assertIn("Base could not run against this harness", summary)
 
     def test_missing_result_cannot_count_as_rejection(self):
         self.assertTrue(compare({"ok": False}, {}))

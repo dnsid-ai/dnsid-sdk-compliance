@@ -127,7 +127,7 @@ jobs:
           set -euo pipefail
 
           base_unavailable=false
-          if [ "$BASE_OUTCOME" = failure ]; then
+          if [ "${BASE_OUTCOME:-}" = failure ]; then
             base_unavailable=true
             rm -f report-base.md
             echo "::warning::dnsid-$SDK base could not run against this harness (see 'Run suite (base)'); gating head strictly with zero failures allowed"
