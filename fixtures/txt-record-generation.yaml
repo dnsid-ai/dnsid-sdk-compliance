@@ -13,8 +13,12 @@ cases:
         statusUrl: https://agent.test/status
         ekUrl: https://agent.test/entity-keys.json
         kuUrl: https://agent.test/jwks.json
-      entityKey:
-        kid: entity-1
+      entityMasterKey:
+        kid: entity-master-1
+        seed: BQUFBQUFBQUFBQUFBQUFBQUFAQEBAQEBAQEBAQEBAQE
+        x: c8pnCb8dlBIb83SIAbQPb1wiojj3XQJ8ZX9UtstPLpg
+      entitySigningKey:
+        kid: entity-signing-1
         seed: AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE
         x: iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w
       operationalKey:
@@ -30,8 +34,8 @@ cases:
         ku: https://agent.test/jwks.json
         lr: microledger:abc123
         su: https://agent.test/status
-        sg: p61_1APaUUJctWR47vMSoNj3nOKcXM30AmXqJ3V0vLjNZyw14rjs627JSzvAY9b72QokUQZ8YRA50s8r1UHAAg
-      signedPayload: "ek=https://agent.test/entity-keys.json;gi=agent.test;ku=https://agent.test/jwks.json;lr=microledger:abc123;su=https://agent.test/status;v=dnsid-draft-01"
+        sg: h41xm8oPJzuQI3u8cEs6aBOHND-IZAcaarPcwmmb_Hrl0neNpXJjet3bsXQgYAIBO-dTMldka1n14D8eStGPBg:UDDReOZl1ipXAfp9wYsm13sDBMK5og--QWdBjzuf6o4
+      signedPayload: "\x00\x19dnsid-draft-01:record-sig\x00�ek=https://agent.test/entity-keys.json;gi=agent.test;ku=https://agent.test/jwks.json;lr=microledger:abc123;su=https://agent.test/status;v=dnsid-draft-01\x00+UDDReOZl1ipXAfp9wYsm13sDBMK5og--QWdBjzuf6o4"
       signatureSource: entity
       signatureVerified: true
 
@@ -51,8 +55,12 @@ cases:
         policyFlags: mtls,logchk
         maxKeyAge: 30d
         capabilitiesUrl: https://agent.test/agents.md
-      entityKey:
-        kid: entity-1
+      entityMasterKey:
+        kid: entity-master-1
+        seed: BQUFBQUFBQUFBQUFBQUFBQUFAQEBAQEBAQEBAQEBAQE
+        x: c8pnCb8dlBIb83SIAbQPb1wiojj3XQJ8ZX9UtstPLpg
+      entitySigningKey:
+        kid: entity-signing-1
         seed: AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE
         x: iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w
       operationalKey:
@@ -65,8 +73,8 @@ cases:
         fl: mtls,logchk
         ka: 30d
         cu: https://agent.test/agents.md
-        sg: Fb56cVpevqs1cwi2pi6jZy-_dZVhbXtzcz-sCmgBDexnya1-5KrH57hVc2BHItwe8L_NYr5_vh9v3ZLRjHpgDg
-      signedPayload: "cu=https://agent.test/agents.md;ek=https://agent.test/entity-keys.json;fl=mtls,logchk;gi=agent.test;ka=30d;ku=https://agent.test/jwks.json;lr=microledger:abc123;su=https://agent.test/status;v=dnsid-draft-01"
+        sg: 04j6i9lz9iqFSOqB2WY0FxD1p82F-6kLBn1pqQiXTWUUpzn8wWkWoXwwz6BcD2AIwc4nkghfuITk6Q2X0-Z2CQ:UDDReOZl1ipXAfp9wYsm13sDBMK5og--QWdBjzuf6o4
+      signedPayload: "\x00\x19dnsid-draft-01:record-sig\x00�cu=https://agent.test/agents.md;ek=https://agent.test/entity-keys.json;fl=mtls,logchk;gi=agent.test;ka=30d;ku=https://agent.test/jwks.json;lr=microledger:abc123;su=https://agent.test/status;v=dnsid-draft-01\x00+UDDReOZl1ipXAfp9wYsm13sDBMK5og--QWdBjzuf6o4"
       signatureSource: entity
       signatureVerified: true
 
@@ -84,8 +92,12 @@ cases:
         ekUrl: https://agent.test/entity-keys.json
         kuUrl: https://agent.test/jwks.json
         publishProfile: DNSid1
-      entityKey:
-        kid: entity-1
+      entityMasterKey:
+        kid: entity-master-1
+        seed: BQUFBQUFBQUFBQUFBQUFBQUFAQEBAQEBAQEBAQEBAQE
+        x: c8pnCb8dlBIb83SIAbQPb1wiojj3XQJ8ZX9UtstPLpg
+      entitySigningKey:
+        kid: entity-signing-1
         seed: AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE
         x: iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w
       operationalKey:
@@ -111,8 +123,12 @@ cases:
         statusUrl: https://agent.test/status
         ekUrl: https://agent.test/entity-keys.json
         kuUrl: https://agent.test/jwks.json
-      entityKey:
-        kid: entity-1
+      entityMasterKey:
+        kid: entity-master-1
+        seed: BQUFBQUFBQUFBQUFBQUFBQUFAQEBAQEBAQEBAQEBAQE
+        x: c8pnCb8dlBIb83SIAbQPb1wiojj3XQJ8ZX9UtstPLpg
+      entitySigningKey:
+        kid: entity-signing-1
         seed: AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE
         x: iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w
       operationalKey:
