@@ -343,14 +343,23 @@ func (s *shim) publication(req request) (result, error) {
 		return nil, err
 	}
 	// CoreDNS reloads zone files after the registry reports publication.
+	// Keep the last failure so a timeout reports why publication never verified.
+	var lastErr error
 	verified, err := until(s.ctx, func() (*dnsid.VerifiedDomain, bool, error) {
 		if _, err := a.manager.AwaitRegistryManagedPublication(s.ctx, s.registry, &dnsid.WaitForStatusOptions{PollInterval: 500 * time.Millisecond, Timeout: 60 * time.Second}); err != nil {
+			lastErr = fmt.Errorf("await registry publication: %w", err)
 			return nil, false, nil
 		}
 		verified, err := a.manager.VerifyLocalPublication(s.ctx)
+		if err != nil {
+			lastErr = fmt.Errorf("verify local publication: %w", err)
+		}
 		return verified, err == nil, nil
 	})
 	if err != nil {
+		if lastErr != nil {
+			return nil, fmt.Errorf("%w; last error: %w", err, lastErr)
+		}
 		return nil, err
 	}
 	if !a.issuance.Complete {
