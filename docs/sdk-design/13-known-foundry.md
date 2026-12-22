@@ -1,5 +1,11 @@
 # Known Foundry Create
 
+> **Migration note:** This document records the legacy DNSid workflow.
+> It adds no DNSid conformance requirements. The
+> [Known SDK design](https://github.com/known-systems/known-sdk-compliance/blob/ac096975d66bd0f5d5bc8c25e533ddef045f3561/docs/known-sdk-design/README.md#foundry-migration)
+> governs Foundry configuration, workflows and acceptance. Use that specification
+> for new work. Keep this reference until the legacy modules are removed.
+
 > **Product profile.** Known Foundry is Identity Digital's hosted agent-identity
 > product. `create(name)` works only against the Identity Digital registry with
 > Foundry named create enabled. It is not part of the DNSid protocol, and other
@@ -36,10 +42,8 @@ Low-level registry and signing APIs stay available.
 
 ## Module Placement
 
-Each binding ships Foundry create in its own module. Core, the registry client,
-and configuration loading never import it. `FoundryConfig` is a plain data type
-owned by the configuration loader; the Foundry module imports and validates it.
-Each binding's module path and call are recorded in its
+The legacy SDKs isolate Foundry from core and the registry client.
+The historical module paths and calls are recorded in the
 [implementation tracker](implementations/).
 
 The module holds the facade, handle, store, and Foundry-specific errors. It must
@@ -64,8 +68,7 @@ TYPE FoundryIdentity
 END
 ```
 
-The configured facade loads configuration under [12](12-configuration-loading.md),
-so an application needs one import and one `create(name)` call. Explicit dependency
+The legacy facade loads configuration so the application needs one import and one `create(name)` call. Explicit dependency
 injection uses the same implementation.
 
 `Create` validates configuration, resolves the organization, obtains the signing key,
@@ -139,9 +142,9 @@ needs an agreed server rule and shared vectors.
 
 ## Configuration and Trust
 
-`LoadedConfig.foundry` holds the optional `organizationId` and `governanceId`
-expectations ([`FoundryConfig` in 12](12-configuration-loading.md#loaded-configuration)). `Create` reads the
-organization ID and GI from authenticated onboarding
+The [historical loader](https://github.com/dnsid-ai/dnsid-sdk-compliance/blob/9c4c4d99c621397cc7cfb43c2b839a625407083b/docs/sdk-design/12-configuration-loading.md#foundry-create-composition)
+provided the optional organization ID and GI expectations.
+`Create` reads the organization ID and GI from authenticated onboarding
 ([05](05-transport-and-registry.md#account-binding-discovery)) and compares them
 with configured and saved values before any mutation: the organization ID
 byte-exact, and the GI as a normalized domain under 05. Never select named
